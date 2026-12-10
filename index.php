@@ -239,6 +239,16 @@ $portalBaseUrl = fa_get_portal_base_url();
                         <label for="adminBranchSelect" class="block text-[11px] font-semibold uppercase text-zinc-500 mb-1">Branch</label>
                         <select id="adminBranchSelect" class="w-full rounded-lg bg-white border border-zinc-300 text-xs font-medium text-zinc-900 px-3 py-2 focus:outline-none focus:border-zinc-900"></select>
                     </div>
+                    <div>
+                        <label for="adminTzSelect" class="block text-[11px] font-semibold uppercase text-zinc-500 mb-1">Timezone</label>
+                        <select id="adminTzSelect" class="w-full rounded-lg bg-white border border-zinc-300 text-xs font-medium text-zinc-900 px-3 py-2 focus:outline-none focus:border-zinc-900">
+                            <option value="America/Chicago">America/Chicago (Central US / Illinois)</option>
+                            <option value="Asia/Manila">Asia/Manila (Philippines)</option>
+                            <option value="America/New_York">America/New_York (Eastern US)</option>
+                            <option value="America/Los_Angeles">America/Los_Angeles (Pacific US)</option>
+                            <option value="UTC">UTC</option>
+                        </select>
+                    </div>
                     <?php if ($portalBaseUrl !== ''): ?>
                     <div class="pt-2 border-t border-zinc-200 flex items-center gap-2">
                         <a href="<?= htmlspecialchars($portalBaseUrl . '/pages/users.php') ?>"
@@ -256,7 +266,7 @@ $portalBaseUrl = fa_get_portal_base_url();
         </div>
     </div>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v4"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v5"></script>
 </body>
 
 </html>

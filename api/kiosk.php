@@ -372,6 +372,28 @@ try {
             ]);
         }
 
+        // ---------- Switch Active Kiosk Timezone (Admin Only) ----------
+        case 'select_tz': {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                throw new Exception('POST method required.');
+            }
+            if (!$isAdmin) {
+                throw new Exception('Admin authentication required to switch timezone.');
+            }
+            $newTz = trim((string)($input['tz'] ?? ''));
+            $safeList = ['America/Chicago', 'Asia/Manila', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+            if ($newTz === '' || !in_array($newTz, $safeList, true)) {
+                throw new Exception('Unsupported timezone selected.');
+            }
+            $_SESSION['kiosk_tz'] = $newTz;
+
+            fa_json_out([
+                'success' => true,
+                'data'    => ['tz_name' => $newTz],
+                'error'   => null,
+            ]);
+        }
+
         // ---------- Issue One-Time Anti-Replay Challenge Nonce ----------
         case 'challenge': {
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

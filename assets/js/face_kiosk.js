@@ -767,6 +767,11 @@
             const admForm   = el('adminLoginForm');
             const brPanel   = el('adminBranchPanel');
             const brSelect  = el('adminBranchSelect');
+            const tzSelect  = el('adminTzSelect');
+
+            if (tzSelect && currentTzName) {
+                tzSelect.value = currentTzName;
+            }
 
             if (d.is_admin && Array.isArray(d.branches) && d.branches.length) {
                 admForm.classList.add('hidden');
@@ -796,6 +801,7 @@
         const closeSup = el('closeSupModalBtn');
         const admForm  = el('adminLoginForm');
         const brSelect = el('adminBranchSelect');
+        const tzSelect = el('adminTzSelect');
 
         if (gearBtn && supModal) {
             gearBtn.addEventListener('click', () => supModal.classList.remove('hidden'));
@@ -840,6 +846,21 @@
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ branch_id: Number(brSelect.value) }),
+                });
+                const json = await res.json();
+                if (json.success) {
+                    await loadBootstrap();
+                    supModal.classList.add('hidden');
+                }
+            });
+        }
+        if (tzSelect) {
+            tzSelect.addEventListener('change', async () => {
+                const res = await fetch(`${API_URL}?action=select_tz`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tz: tzSelect.value }),
                 });
                 const json = await res.json();
                 if (json.success) {

@@ -115,16 +115,33 @@ function fa_fetch_branch_info(mysqli $conn, int $branchId): array
         'timezone' => null,
     ];
     try {
-        $stmt = $conn->prepare("SELECT acc_no, name, timezone FROM business_information WHERE acc_no = ? LIMIT 1");
+        $stmt = $conn->prepare("SELECT acc_no, name FROM business_information WHERE acc_no = ? LIMIT 1");
         if ($stmt) {
             $stmt->bind_param('i', $branchId);
             $stmt->execute();
             $row = $stmt->get_result()->fetch_assoc();
             $stmt->close();
             if ($row) {
-                $info['acc_no']   = (int)$row['acc_no'];
-                $info['name']     = trim((string)($row['name'] ?? '')) ?: $info['name'];
-                $info['timezone'] = !empty($row['timezone']) ? trim((string)$row['timezone']) : null;
+                $info['acc_no'] = (int)$row['acc_no'];
+                $info['name']   = trim((string)($row['name'] ?? '')) ?: $info['name'];
+            }
+        }
+    } catch (\Throwable $ignored) {
+    }
+
+    // Match time/api/attendance_shift.php: read branches.timezone if `branches` table exists
+    try {
+        $tbl = $conn->query("SHOW TABLES LIKE 'branches'");
+        if ($tbl && $tbl->num_rows > 0) {
+            $bStmt = $conn->prepare("SELECT timezone FROM branches WHERE id = ? LIMIT 1");
+            if ($bStmt) {
+                $bStmt->bind_param('i', $branchId);
+                $bStmt->execute();
+                $tz = ($bStmt->get_result()->fetch_assoc()['timezone'] ?? null);
+                $bStmt->close();
+                if ($tz && trim((string)$tz) !== '') {
+                    $info['timezone'] = trim((string)$tz);
+                }
             }
         }
     } catch (\Throwable $ignored) {
@@ -132,16 +149,30 @@ function fa_fetch_branch_info(mysqli $conn, int $branchId): array
     return $info;
 }
 
+/**
+ * Align timezone resolution with WorkSync web app (shifts.php / attendance_shift.php).
+ * Priority: ?tz override > admin session selection > .env FACE_KIOSK_TIMEZONE/APP_TIMEZONE > branches.timezone > America/Chicago default.
+ */
 function fa_apply_branch_timezone(mysqli $conn, ?string $dbTz, int $branchId): array
 {
+    load_system_env();
     $safeList = ['America/Chicago', 'Asia/Manila', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+
     $override = trim((string)($_GET['tz'] ?? ''));
+    $sessTz   = trim((string)($_SESSION['kiosk_tz'] ?? ''));
+    $envTz    = trim((string)($_ENV['FACE_KIOSK_TIMEZONE'] ?? getenv('FACE_KIOSK_TIMEZONE') ?: ($_ENV['APP_TIMEZONE'] ?? getenv('APP_TIMEZONE') ?: '')));
+
     if ($override !== '' && in_array($override, $safeList, true)) {
         $tzName = $override;
+    } elseif ($sessTz !== '' && in_array($sessTz, $safeList, true)) {
+        $tzName = $sessTz;
+    } elseif ($envTz !== '' && @timezone_open($envTz)) {
+        $tzName = $envTz;
     } elseif ($dbTz && @timezone_open($dbTz)) {
         $tzName = $dbTz;
     } else {
-        $tzName = in_array($branchId, [1, 999], true) ? 'America/Chicago' : 'Asia/Manila';
+        // Matches time/api/attendance_shift.php fallbackTimezoneForBranch(): defaults to America/Chicago
+        $tzName = 'America/Chicago';
     }
 
     date_default_timezone_set($tzName);
