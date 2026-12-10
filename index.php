@@ -63,14 +63,14 @@ $portalBaseUrl = fa_get_portal_base_url();
 <body class="min-h-screen flex flex-col justify-between antialiased selection:bg-zinc-900 selection:text-white">
 
     <!-- Quiet Architectural Header -->
-    <header class="w-full px-5 sm:px-8 py-4 flex items-center justify-between gap-4 border-b border-zinc-200 bg-white">
+    <header class="w-full px-4 sm:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-zinc-200 bg-white">
         <div class="flex items-center gap-3 min-w-0">
             <div class="w-2.5 h-7 rounded-sm bg-zinc-900 shrink-0"></div>
             <div class="min-w-0">
                 <div class="font-semibold text-sm sm:text-base text-zinc-900 truncate" id="branchNameLabel">
                     <?= htmlspecialchars($companyName) ?>
                 </div>
-                <div class="text-xs text-zinc-500 flex items-center gap-1.5">
+                <div class="text-xs text-zinc-500 flex items-center gap-1.5 flex-wrap">
                     <span id="tzLabel" class="mono">—</span>
                     <span>&middot;</span>
                     <span id="enrolledLabel">0 registered</span>
@@ -78,10 +78,27 @@ $portalBaseUrl = fa_get_portal_base_url();
             </div>
         </div>
 
-        <div class="flex items-center gap-4 shrink-0">
+        <div class="flex items-center gap-3 sm:gap-4 shrink-0">
             <div class="text-right">
-                <div id="kioskClock" class="text-lg sm:text-xl font-semibold text-zinc-900 mono leading-none tracking-tight">--:--:--</div>
+                <div class="flex items-center justify-end gap-2">
+                    <span id="kioskClock" class="text-lg sm:text-xl font-semibold text-zinc-900 mono leading-none tracking-tight">--:--:--</span>
+                    <span id="kioskTzBadge" class="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-[10px] font-semibold text-zinc-700 mono uppercase tracking-wide">—</span>
+                </div>
                 <div id="kioskDate" class="text-xs text-zinc-500 mt-1">—</div>
+            </div>
+
+            <div class="relative flex items-center">
+                <label for="kioskTzSelect" class="sr-only">Timezone</label>
+                <i class="fa-regular fa-clock text-[11px] text-zinc-500 absolute left-2.5 pointer-events-none"></i>
+                <select id="kioskTzSelect" title="Active Kiosk Timezone"
+                    class="appearance-none h-9 pl-7 pr-7 rounded-lg bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800 border border-zinc-200 text-xs font-medium focus:outline-none focus:border-zinc-900 cursor-pointer transition-colors">
+                    <option value="America/Chicago">America/Chicago (CST/CDT)</option>
+                    <option value="Asia/Manila">Asia/Manila (PHT)</option>
+                    <option value="America/New_York">America/New_York (EST/EDT)</option>
+                    <option value="America/Los_Angeles">America/Los_Angeles (PST/PDT)</option>
+                    <option value="UTC">UTC</option>
+                </select>
+                <i class="fa-solid fa-chevron-down text-[9px] text-zinc-500 absolute right-2.5 pointer-events-none"></i>
             </div>
 
             <button type="button" id="supervisorTriggerBtn"
@@ -272,7 +289,7 @@ $portalBaseUrl = fa_get_portal_base_url();
         </div>
     </div>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v6"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v7"></script>
 </body>
 
 </html>

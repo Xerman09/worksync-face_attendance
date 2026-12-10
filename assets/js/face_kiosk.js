@@ -25,9 +25,30 @@
     let modelsLoaded = false;
     let modelsLoadingPromise = null;
 
+    const ALLOWED_TZS = ['America/Chicago', 'Asia/Manila', 'America/New_York', 'America/Los_Angeles', 'UTC'];
+    const TZ_STORAGE_KEY = 'worksync_kiosk_tz';
+
+    function getSavedTz() {
+        try {
+            const v = localStorage.getItem(TZ_STORAGE_KEY);
+            return v && ALLOWED_TZS.includes(v) ? v : '';
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function setSavedTz(tz) {
+        try {
+            if (tz && ALLOWED_TZS.includes(tz)) {
+                localStorage.setItem(TZ_STORAGE_KEY, tz);
+            }
+        } catch (_) {}
+    }
+
     // Clock & metadata
     let serverOffsetMs = 0;
-    let currentTzName  = 'America/Chicago';
+    let currentTzName  = getSavedTz() || 'America/Chicago';
+    let currentTzOffsetMin = null;
     let selectedPunchType = 'auto';
 
     // Camera & loop state
@@ -134,32 +155,95 @@
         } catch (_) {}
     }
 
+    function apiUrl(action) {
+        const tz = getSavedTz() || currentTzName;
+        const tzParam = tz && ALLOWED_TZS.includes(tz) ? `&tz=${encodeURIComponent(tz)}` : '';
+        return `${API_URL}?action=${encodeURIComponent(action)}${tzParam}&_t=${Date.now()}`;
+    }
+
+    function getTzShortInfo(dateObj, tzName) {
+        const shortLabels = { 'Asia/Manila': 'PHT', 'UTC': 'UTC' };
+        let abbr = shortLabels[tzName] || '';
+        if (!abbr) {
+            try {
+                const parts = new Intl.DateTimeFormat('en-US', {
+                    timeZone: tzName,
+                    timeZoneName: 'short',
+                }).formatToParts(dateObj);
+                const tzPart = parts.find(p => p.type === 'timeZoneName');
+                abbr = tzPart ? tzPart.value : '';
+            } catch (_) {}
+        }
+
+        let offsetLabel = '';
+        if (typeof currentTzOffsetMin === 'number' && !Number.isNaN(currentTzOffsetMin)) {
+            const sign = currentTzOffsetMin >= 0 ? '+' : '-';
+            const absMin = Math.abs(currentTzOffsetMin);
+            const h = Math.floor(absMin / 60);
+            const m = absMin % 60;
+            offsetLabel = m === 0
+                ? `UTC${sign}${h}`
+                : `UTC${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        } else {
+            try {
+                const parts = new Intl.DateTimeFormat('en-US', {
+                    timeZone: tzName,
+                    timeZoneName: 'shortOffset',
+                }).formatToParts(dateObj);
+                const tzPart = parts.find(p => p.type === 'timeZoneName');
+                if (tzPart && tzPart.value) {
+                    offsetLabel = tzPart.value.replace(/^GMT/, 'UTC');
+                }
+            } catch (_) {}
+        }
+
+        if (abbr && offsetLabel && abbr !== offsetLabel && abbr !== 'UTC') {
+            return `${abbr} · ${offsetLabel}`;
+        }
+        return abbr || offsetLabel || tzName;
+    }
+
+    function updateClockDisplay() {
+        const now = new Date(Date.now() + serverOffsetMs);
+        const clockEl = el('kioskClock');
+        const dateEl  = el('kioskDate');
+        const badgeEl = el('kioskTzBadge');
+        if (clockEl) {
+            clockEl.textContent = now.toLocaleTimeString('en-US', {
+                timeZone: currentTzName,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true,
+            });
+        }
+        if (dateEl) {
+            dateEl.textContent = now.toLocaleDateString('en-US', {
+                timeZone: currentTzName,
+                weekday: 'short',
+                month: 'short',
+                day: '2-digit',
+                year: 'numeric',
+            });
+        }
+        if (badgeEl) {
+            badgeEl.textContent = getTzShortInfo(now, currentTzName);
+        }
+    }
+
+    function syncTzUi() {
+        const tzLbl   = el('tzLabel');
+        const kSelect = el('kioskTzSelect');
+        const aSelect = el('adminTzSelect');
+        if (tzLbl) tzLbl.textContent = currentTzName;
+        if (kSelect && ALLOWED_TZS.includes(currentTzName)) kSelect.value = currentTzName;
+        if (aSelect && ALLOWED_TZS.includes(currentTzName)) aSelect.value = currentTzName;
+        updateClockDisplay();
+    }
+
     function startClockLoop() {
-        const update = () => {
-            const now = new Date(Date.now() + serverOffsetMs);
-            const clockEl = el('kioskClock');
-            const dateEl  = el('kioskDate');
-            if (clockEl) {
-                clockEl.textContent = now.toLocaleTimeString('en-US', {
-                    timeZone: currentTzName,
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                    hour12: true,
-                });
-            }
-            if (dateEl) {
-                dateEl.textContent = now.toLocaleDateString('en-US', {
-                    timeZone: currentTzName,
-                    weekday: 'short',
-                    month: 'short',
-                    day: '2-digit',
-                    year: 'numeric',
-                });
-            }
-        };
-        update();
-        setInterval(update, 1000);
+        updateClockDisplay();
+        setInterval(updateClockDisplay, 1000);
     }
 
     function fmtTimeOnly(dtStr) {
@@ -426,7 +510,7 @@
         if (requestingSession) return;
         requestingSession = true;
         try {
-            const res = await fetch(`${API_URL}?action=challenge&_t=${Date.now()}`, {
+            const res = await fetch(apiUrl('challenge'), {
                 method: 'POST',
                 credentials: 'same-origin',
             });
@@ -481,7 +565,7 @@
 
             setOverlay('Verifying Identity...', 'Matching encrypted face vector', true);
 
-            const res = await fetch(`${API_URL}?action=verify_and_punch&_t=${Date.now()}`, {
+            const res = await fetch(apiUrl('verify_and_punch'), {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
@@ -769,7 +853,7 @@
 
     async function loadBootstrap() {
         try {
-            const res = await fetch(`${API_URL}?action=bootstrap&_t=${Date.now()}`, {
+            const res = await fetch(apiUrl('bootstrap'), {
                 credentials: 'same-origin',
                 cache: 'no-store',
             });
@@ -777,22 +861,19 @@
             if (!json.success) return;
 
             const d = json.data;
-            currentTzName  = d.tz_name || 'America/Chicago';
-            serverOffsetMs = (Number(d.server_time || 0) * 1000) - Date.now();
+            currentTzName      = d.tz_name || currentTzName || 'America/Chicago';
+            currentTzOffsetMin = typeof d.tz_offset === 'number' ? d.tz_offset : null;
+            serverOffsetMs     = (Number(d.server_time || 0) * 1000) - Date.now();
 
             el('branchNameLabel').textContent = d.branch ? d.branch.name : 'WorkSync Kiosk';
-            el('tzLabel').textContent = currentTzName;
             const enr = d.stats ? Number(d.stats.enrolled_faces || 0) : 0;
             el('enrolledLabel').textContent = `${enr} registered`;
+
+            syncTzUi();
 
             const admForm   = el('adminLoginForm');
             const brPanel   = el('adminBranchPanel');
             const brSelect  = el('adminBranchSelect');
-            const tzSelect  = el('adminTzSelect');
-
-            if (tzSelect && currentTzName) {
-                tzSelect.value = currentTzName;
-            }
 
             if (d.is_admin && Array.isArray(d.branches) && d.branches.length) {
                 admForm.classList.add('hidden');
@@ -877,23 +958,42 @@
         }
         if (tzSelect) {
             tzSelect.addEventListener('change', async () => {
+                const chosenTz = tzSelect.value;
                 const res = await fetch(`${API_URL}?action=select_tz`, {
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ tz: tzSelect.value }),
+                    body: JSON.stringify({ tz: chosenTz }),
                 });
                 const json = await res.json();
                 if (json.success) {
+                    currentTzName = chosenTz;
+                    currentTzOffsetMin = null;
+                    setSavedTz(chosenTz);
+                    syncTzUi();
                     await loadBootstrap();
                     supModal.classList.add('hidden');
                 }
+            });
+        }
+
+        const kioskTzSelect = el('kioskTzSelect');
+        if (kioskTzSelect) {
+            kioskTzSelect.addEventListener('change', async () => {
+                const chosenTz = kioskTzSelect.value;
+                if (!ALLOWED_TZS.includes(chosenTz)) return;
+                currentTzName = chosenTz;
+                currentTzOffsetMin = null;
+                setSavedTz(chosenTz);
+                syncTzUi();
+                await loadBootstrap();
             });
         }
     }
 
     (async function init() {
         bindEvents();
+        syncTzUi();
         await loadBootstrap();
         startClockLoop();
         await startKioskCamera();
