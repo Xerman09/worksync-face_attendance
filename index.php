@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once __DIR__ . '/config.php';
+fa_enforce_mac_access(false);
 
 $companyName = get_system_company_name();
 ?>

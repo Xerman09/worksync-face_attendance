@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/modules/env_db.php';
 require_once __DIR__ . '/modules/face_crypto.php';
+require_once __DIR__ . '/modules/mac_acl.php';
 
 function fa_get_portal_base_url(): string
 {

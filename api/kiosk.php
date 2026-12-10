@@ -234,6 +234,8 @@ function fa_build_feed_and_stats(mysqli $conn, int $branchId, string $today): ar
 }
 
 try {
+    fa_enforce_mac_access(true);
+
     // Reject raw image/file uploads strictly
     if (!empty($_FILES)) {
         fa_json_out(['success' => false, 'data' => null, 'error' => 'Raw image/video uploads are strictly prohibited.'], 400);
