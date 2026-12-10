@@ -49,6 +49,24 @@ $portalBaseUrl = fa_get_portal_base_url();
         .kiosk-oval-ok {
             box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.42), 0 0 28px 4px rgba(16, 185, 129, 0.55);
         }
+        .mode-pill {
+            padding: 0.38rem 0.7rem;
+            border-radius: 9999px;
+            font-size: 11px;
+            font-weight: 700;
+            color: #94a3b8;
+            background: transparent;
+            transition: all 0.15s ease;
+        }
+        .mode-pill:hover {
+            color: #f8fafc;
+            background: rgba(51, 65, 85, 0.5);
+        }
+        .mode-pill.active {
+            color: #ffffff;
+            background: #4f46e5;
+            box-shadow: 0 4px 12px rgba(79, 70, 229, 0.35);
+        }
     </style>
 </head>
 
@@ -145,19 +163,29 @@ $portalBaseUrl = fa_get_portal_base_url();
                                 <p id="resSubLine" class="text-xs text-slate-400 mt-0.5">—</p>
                             </div>
 
-                            <div class="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800 text-xs">
-                                <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
-                                    <div class="text-[10px] uppercase font-bold text-slate-500">Time</div>
-                                    <div id="resPunchTime" class="mono font-bold text-white mt-0.5">—</div>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-slate-800 text-xs">
+                                <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800">
+                                    <div class="text-[10px] uppercase font-bold text-emerald-400">Time In</div>
+                                    <div id="resTimeIn" class="mono font-bold text-white mt-0.5">—</div>
                                 </div>
-                                <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
-                                    <div class="text-[10px] uppercase font-bold text-slate-500">Worked</div>
-                                    <div id="resWorked" class="mono font-bold text-indigo-300 mt-0.5">00:00:00</div>
+                                <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800">
+                                    <div class="text-[10px] uppercase font-bold text-amber-400">Break Start</div>
+                                    <div id="resBreakIn" class="mono font-bold text-white mt-0.5">—</div>
                                 </div>
-                                <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
-                                    <div class="text-[10px] uppercase font-bold text-slate-500">Confidence</div>
-                                    <div id="resMatchPct" class="mono font-bold text-emerald-400 mt-0.5">—</div>
+                                <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800">
+                                    <div class="text-[10px] uppercase font-bold text-sky-400">Break End</div>
+                                    <div id="resBreakOut" class="mono font-bold text-white mt-0.5">—</div>
                                 </div>
+                                <div class="p-2 rounded-xl bg-slate-900/90 border border-slate-800">
+                                    <div class="text-[10px] uppercase font-bold text-rose-400">Time Out</div>
+                                    <div id="resTimeOut" class="mono font-bold text-white mt-0.5">—</div>
+                                </div>
+                            </div>
+
+                            <div class="flex items-center justify-center gap-4 text-[11px] text-slate-400 pt-1">
+                                <span>Worked: <strong id="resWorked" class="mono text-indigo-300">00:00:00</strong></span>
+                                <span>&middot;</span>
+                                <span>Match: <strong id="resMatchPct" class="mono text-emerald-400">—</strong></span>
                             </div>
                         </div>
                     </div>
@@ -182,11 +210,20 @@ $portalBaseUrl = fa_get_portal_base_url();
                 </div>
             </div>
 
-            <!-- Subtle Privacy Footer Note -->
-            <p class="text-center text-[11px] text-slate-500">
-                <i class="fa-solid fa-lock mr-1 text-slate-400"></i>
-                Hands-free kiosk &middot; Facial vectors are matched in real time with anti-spoofing and AES-256-GCM encryption &middot; Zero photos saved
-            </p>
+            <!-- Minimalist Segmented Punch Alignment Strip (defaults to Auto sequence) -->
+            <div class="flex flex-col items-center gap-2">
+                <div id="punchModeStrip" class="inline-flex flex-wrap items-center justify-center gap-1 p-1 rounded-full bg-slate-900/90 border border-slate-800 shadow-lg">
+                    <button type="button" class="mode-pill active" data-punch="auto" title="Automatically follows Time In → Break Start → Break End → Time Out">Auto</button>
+                    <button type="button" class="mode-pill" data-punch="time_in">Time In</button>
+                    <button type="button" class="mode-pill" data-punch="break_in">Break Start</button>
+                    <button type="button" class="mode-pill" data-punch="break_out">Break End</button>
+                    <button type="button" class="mode-pill" data-punch="time_out">Time Out</button>
+                </div>
+                <p class="text-center text-[11px] text-slate-500">
+                    <i class="fa-solid fa-lock mr-1 text-slate-400"></i>
+                    Hands-free kiosk &middot; Auto-aligns Time In &rarr; Break Start &rarr; Break End &rarr; Time Out &middot; Zero photos saved
+                </p>
+            </div>
         </div>
     </main>
 
@@ -242,7 +279,7 @@ $portalBaseUrl = fa_get_portal_base_url();
         </div>
     </div>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v2"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v3"></script>
 </body>
 
 </html>

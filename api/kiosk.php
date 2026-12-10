@@ -83,8 +83,8 @@ function fa_resolve_next_punch(array $row): ?string
 
     if (empty($ti)) return 'time_in';
     if (!empty($to)) return null; // shift completed
-    if (!empty($bi) && empty($bo)) return 'break_out';
-    // Working: suggest Time Out (or Break In if break not yet taken — Break In can still be clicked explicitly)
+    if (empty($bi)) return 'break_in';
+    if (empty($bo)) return 'break_out';
     return 'time_out';
 }
 
@@ -638,13 +638,15 @@ try {
             $punchType = $reqPunchType === 'auto' ? fa_resolve_next_punch($shiftRow) : $reqPunchType;
 
             if ($reqPunchType === 'auto') {
-                // Find latest punch timestamp on today's row
+                // Find latest punch timestamp and label on today's row
                 $lastPunchTs = null;
-                foreach ([$ti, $bi, $bo, $to] as $tsRaw) {
+                $lastPunchKey = null;
+                foreach (['time_in' => $ti, 'break_in' => $bi, 'break_out' => $bo, 'time_out' => $to] as $k => $tsRaw) {
                     if (!empty($tsRaw)) {
                         $t = strtotime((string)$tsRaw);
-                        if ($t !== false && ($lastPunchTs === null || $t > $lastPunchTs)) {
+                        if ($t !== false && ($lastPunchTs === null || $t >= $lastPunchTs)) {
                             $lastPunchTs = $t;
+                            $lastPunchKey = $k;
                         }
                     }
                 }
@@ -653,9 +655,9 @@ try {
                     $alreadyRecorded = true;
                     $punchType = 'completed';
                 } elseif ($lastPunchTs !== null && (time() - $lastPunchTs) < 60) {
-                    // Prevent accidental immediate Time Out right after Time In while standing in front of kiosk
+                    // Prevent accidental immediate next-step punch while standing in front of kiosk
                     $alreadyRecorded = true;
-                    $punchType = 'cooldown';
+                    $punchType = 'cooldown_' . ($lastPunchKey ?: 'checked');
                 }
             } elseif ($punchType === null) {
                 throw new Exception("Hi {$matchedFullName}, your shift for today ({$today}) is already completed.");
@@ -715,12 +717,16 @@ try {
             }
 
             $punchLabels = [
-                'time_in'   => 'Time In',
-                'break_in'  => 'Break In',
-                'break_out' => 'Break Out',
-                'time_out'  => 'Time Out',
-                'cooldown'  => 'Already Checked In',
-                'completed' => 'Shift Completed Today',
+                'time_in'            => 'Time In',
+                'break_in'           => 'Break Start',
+                'break_out'          => 'Break End',
+                'time_out'           => 'Time Out',
+                'cooldown_time_in'   => 'Already Timed In',
+                'cooldown_break_in'  => 'Break Already Started',
+                'cooldown_break_out' => 'Break Already Ended',
+                'cooldown_time_out'  => 'Already Timed Out',
+                'cooldown_checked'   => 'Already Checked',
+                'completed'          => 'Shift Completed Today',
             ];
 
             $feedData = fa_build_feed_and_stats($conn, $branchId, $today);

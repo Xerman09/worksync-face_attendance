@@ -28,6 +28,7 @@
     // Clock & metadata
     let serverOffsetMs = 0;
     let currentTzName  = 'America/Chicago';
+    let selectedPunchType = 'auto';
 
     // Camera & loop state
     let mediaStream = null;
@@ -350,6 +351,13 @@
         return Math.max(0, Math.min(1, (avgGlare * 0.35) + (microScore * 0.35) + (uniqRatio * 0.30)));
     }
 
+    function setSelectedPunchMode(mode) {
+        selectedPunchType = mode || 'auto';
+        document.querySelectorAll('#punchModeStrip .mode-pill').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.punch === selectedPunchType);
+        });
+    }
+
     function showKioskOverlayResult(isSuccess, opts) {
         const ov = el('kioskResultOverlay');
         if (!ov) return;
@@ -375,18 +383,22 @@
             badge.textContent  = 'Not Recognized';
         }
 
-        el('resFullName').textContent  = opts.title || '—';
-        el('resSubLine').textContent   = opts.subtitle || '';
-        el('resPunchTime').textContent = opts.timeText || '—';
-        el('resWorked').textContent    = opts.workedText || '00:00:00';
-        el('resMatchPct').textContent  = opts.confidenceText || '—';
+        el('resFullName').textContent = opts.title || '—';
+        el('resSubLine').textContent  = opts.subtitle || '';
+        el('resTimeIn').textContent   = opts.timeInText || '—';
+        el('resBreakIn').textContent  = opts.breakInText || '—';
+        el('resBreakOut').textContent = opts.breakOutText || '—';
+        el('resTimeOut').textContent  = opts.timeOutText || '—';
+        el('resWorked').textContent   = opts.workedText || '00:00:00';
+        el('resMatchPct').textContent = opts.confidenceText || '—';
 
         ov.classList.remove('hidden');
 
-        // Hold confirmation smoothly on screen, then automatically reset into standby capture
+        // Hold confirmation smoothly on screen, then reset to Auto standby capture
         cooldownUntilMs = performance.now() + (isSuccess ? 4200 : 3000);
         setTimeout(() => {
             ov.classList.add('hidden');
+            setSelectedPunchMode('auto');
             resetScanTelemetry();
         }, isSuccess ? 3800 : 2700);
     }
@@ -456,7 +468,7 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     nonce: activeSession.nonce,
-                    punch_type: 'auto',
+                    punch_type: selectedPunchType,
                     embedding: finalEmbedding,
                     stream_meta: streamMeta,
                     liveness: {
@@ -487,7 +499,10 @@
                 badgeText: d.punch_label || 'Checked',
                 title: emp.full_name || emp.username || 'Employee',
                 subtitle: '@' + (emp.username || '') + (emp.dept_name ? ` · ${emp.dept_name}` : ''),
-                timeText: fmtTimeOnly(d.punch_time),
+                timeInText: fmtTimeOnly(rec.time_in),
+                breakInText: fmtTimeOnly(rec.break_in),
+                breakOutText: fmtTimeOnly(rec.break_out),
+                timeOutText: fmtTimeOnly(rec.time_out),
                 workedText: rec.worked_hms || '00:00:00',
                 confidenceText: simPct,
             });
@@ -496,7 +511,10 @@
             showKioskOverlayResult(false, {
                 title: 'Verification Failed',
                 subtitle: err.message || 'Please look straight at the camera in even light.',
-                timeText: '—',
+                timeInText: '—',
+                breakInText: '—',
+                breakOutText: '—',
+                timeOutText: '—',
                 workedText: '—',
                 confidenceText: 'Rejected',
             });
@@ -764,6 +782,12 @@
     }
 
     function bindEvents() {
+        document.querySelectorAll('#punchModeStrip .mode-pill').forEach(btn => {
+            btn.addEventListener('click', () => {
+                setSelectedPunchMode(btn.dataset.punch || 'auto');
+            });
+        });
+
         const retryBtn = el('retryCameraBtn');
         if (retryBtn) retryBtn.addEventListener('click', startKioskCamera);
 
