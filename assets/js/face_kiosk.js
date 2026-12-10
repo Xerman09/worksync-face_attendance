@@ -108,13 +108,15 @@
         return l !== '' && VIRTUAL_CAM_PATTERNS.some(p => l.includes(p));
     }
 
-    function playChime(ok = true) {
+    function playChime(mode = true) {
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
             if (!Ctx) return;
             const ctx = new Ctx();
             const now = ctx.currentTime;
-            const freqs = ok ? [523.25, 659.25, 783.99] : [260, 210];
+            const freqs = mode === 'warn'
+                ? [440, 392]
+                : (mode ? [523.25, 659.25, 783.99] : [260, 210]);
             freqs.forEach((f, i) => {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
@@ -424,13 +426,13 @@
         const noticeBox = el('resNoticeBox');
         const noticeTxt = el('resNoticeText');
 
-        if (isSuccess && opts.limitReached) {
+        if (isSuccess && (opts.limitReached || opts.multipleScanned)) {
             avatar.src = opts.avatarUrl || 'assets/img/default-avatar.svg';
             avatar.className = 'w-16 h-16 rounded-xl object-cover border border-amber-300 bg-zinc-100';
             iconWrap.className = 'absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-500 text-white flex items-center justify-center border-2 border-white';
-            iconEl.className   = 'fa-solid fa-calendar-check text-[10px]';
+            iconEl.className   = opts.limitReached ? 'fa-solid fa-calendar-check text-[10px]' : 'fa-solid fa-triangle-exclamation text-[10px]';
             badge.className    = 'text-[11px] font-bold uppercase tracking-wider text-amber-700';
-            badge.textContent  = opts.badgeText || 'Already Done for Today';
+            badge.textContent  = opts.badgeText || (opts.limitReached ? 'Already Done for Today' : 'Multiple Scan Detected');
         } else if (isSuccess) {
             avatar.src = opts.avatarUrl || 'assets/img/default-avatar.svg';
             avatar.className = 'w-16 h-16 rounded-xl object-cover border border-zinc-200 bg-zinc-100';
@@ -566,13 +568,15 @@
             const emp = d.employee || {};
             const rec = d.record || {};
             const simPct = ((Number(d.similarity) || 0) * 100).toFixed(1) + '%';
+            const isMultiple = !!(d.multiple_scanned || d.already_recorded);
 
-            playChime(true);
+            playChime(isMultiple || d.limit_reached ? 'warn' : true);
             showKioskOverlayResult(true, {
                 avatarUrl: emp.avatar_url,
                 badgeText: d.punch_label || 'Checked',
                 limitReached: !!d.limit_reached,
-                noticeMessage: d.limit_message || '',
+                multipleScanned: isMultiple,
+                noticeMessage: d.limit_message || (isMultiple ? 'Multiple scan detected. Attendance was already recorded.' : ''),
                 title: emp.full_name || emp.username || 'Employee',
                 subtitle: '@' + (emp.username || '') + (emp.dept_name ? ` · ${emp.dept_name}` : ''),
                 timeInText: fmtTimeOnly(rec.time_in),
@@ -599,11 +603,26 @@
         }
     }
 
+    function setMultiFacePopup(show, count = 0) {
+        const pop = el('kioskMultiFacePopup');
+        if (!pop) return;
+        const subEl = el('multiFaceSub');
+        if (show) {
+            if (subEl && count > 1) {
+                subEl.textContent = `${count} faces detected in view. Please scan one person at a time.`;
+            }
+            pop.classList.remove('hidden');
+        } else {
+            pop.classList.add('hidden');
+        }
+    }
+
     async function continuousDetectionLoop() {
         if (!loopRunning) return;
 
         const video = el('kioskVideo');
         if (!cameraReady || !video || video.readyState < 2 || submitting || performance.now() < cooldownUntilMs) {
+            setMultiFacePopup(false);
             rafId = requestAnimationFrame(continuousDetectionLoop);
             return;
         }
@@ -616,6 +635,7 @@
                 .withFaceExpressions();
 
             if (!dets || dets.length === 0) {
+                setMultiFacePopup(false);
                 setFacePill(false, 'Waiting for Face');
                 setQualityPill(false);
                 setOverlay('Step in front of the camera', 'Attendance checks automatically once your face is detected', false);
@@ -627,12 +647,18 @@
             }
 
             if (dets.length > 1) {
+                setMultiFacePopup(true, dets.length);
                 setFacePill(false, `${dets.length} Faces`);
                 setQualityPill(false);
-                setOverlay('One person at a time', 'Please make sure only one face is in the frame', false);
+                setOverlay('Multiple faces detected', 'Only one person may scan at a time', false);
+                if (activeSession) {
+                    resetScanTelemetry();
+                }
                 rafId = requestAnimationFrame(continuousDetectionLoop);
                 return;
             }
+
+            setMultiFacePopup(false);
 
             const det = dets[0];
             const box = det.detection.box;

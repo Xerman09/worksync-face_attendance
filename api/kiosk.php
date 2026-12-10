@@ -656,13 +656,23 @@ try {
             $nowStr = date('Y-m-d H:i:s');
             $kioskAddr = 'Face Kiosk (' . $branchInfo['name'] . ')';
 
-            $alreadyRecorded = false;
-            $limitReached    = false;
-            $limitMessage    = '';
-            $isDayCompleted  = (!empty($ti) && !empty($to));
+            $alreadyRecorded      = false;
+            $multipleScanned      = false;
+            $cooldownRemainingSec = 0;
+            $limitReached         = false;
+            $limitMessage         = '';
+            $isDayCompleted       = (!empty($ti) && !empty($to));
+
+            $stepNames = [
+                'time_in'   => 'Time In',
+                'break_in'  => 'Break Start',
+                'break_out' => 'Break End',
+                'time_out'  => 'Time Out',
+            ];
 
             if ($isDayCompleted) {
                 $alreadyRecorded = true;
+                $multipleScanned = true;
                 $limitReached    = true;
                 $punchType       = 'completed';
                 $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
@@ -684,17 +694,23 @@ try {
                     }
                     if ($punchType === null) {
                         $alreadyRecorded = true;
+                        $multipleScanned = true;
                         $limitReached    = true;
                         $punchType       = 'completed';
                         $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
                     } elseif ($lastPunchTs !== null && (time() - $lastPunchTs) < 60) {
                         // Prevent accidental immediate next-step punch while standing in front of kiosk
-                        $alreadyRecorded = true;
-                        $punchType       = 'cooldown_' . ($lastPunchKey ?: 'checked');
-                        $limitMessage    = 'Recent punch already recorded less than a minute ago.';
+                        $elapsedSec           = max(0, time() - $lastPunchTs);
+                        $cooldownRemainingSec = max(1, 60 - $elapsedSec);
+                        $alreadyRecorded      = true;
+                        $multipleScanned      = true;
+                        $punchType            = 'cooldown_' . ($lastPunchKey ?: 'checked');
+                        $lastLabel            = $stepNames[$lastPunchKey] ?? 'attendance check';
+                        $limitMessage         = "Multiple scan detected — {$matchedFullName}'s {$lastLabel} was already recorded {$elapsedSec}s ago. Please wait {$cooldownRemainingSec}s before scanning again.";
                     }
                 } elseif ($punchType === null) {
                     $alreadyRecorded = true;
+                    $multipleScanned = true;
                     $limitReached    = true;
                     $punchType       = 'completed';
                     $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
@@ -703,43 +719,88 @@ try {
 
             if (!$alreadyRecorded) {
                 if ($punchType === 'time_in') {
-                    if (!empty($ti)) throw new Exception("{$matchedFullName} has already clocked Time In today.");
-                    if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed today.");
-                    $upd = $conn->prepare("UPDATE attendance_shift SET time_in = ?, time_in_address = ?, attendance_source = 'face_recognition', updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                    $upd->bind_param('sssi', $nowStr, $kioskAddr, $matchedUserId, $shiftRow['id']);
-                    $upd->execute();
-                    $upd->close();
+                    if (!empty($ti)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $punchType       = 'cooldown_time_in';
+                        $limitMessage    = "Multiple scan detected — {$matchedFullName} has already clocked Time In today.";
+                    } elseif (!empty($to)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $limitReached    = true;
+                        $punchType       = 'completed';
+                        $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
+                    } else {
+                        $upd = $conn->prepare("UPDATE attendance_shift SET time_in = ?, time_in_address = ?, attendance_source = 'face_recognition', updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd->bind_param('sssi', $nowStr, $kioskAddr, $matchedUserId, $shiftRow['id']);
+                        $upd->execute();
+                        $upd->close();
+                    }
                 } elseif ($punchType === 'break_in') {
                     if (empty($ti)) throw new Exception("{$matchedFullName} must Time In before starting break.");
-                    if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
-                    if (!empty($bi) && empty($bo)) throw new Exception("{$matchedFullName} is already on break.");
-                    if (!empty($bi) && !empty($bo)) throw new Exception("{$matchedFullName} already completed break today.");
-                    $upd = $conn->prepare("UPDATE attendance_shift SET break_in = ?, break_out = NULL, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                    $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
-                    $upd->execute();
-                    $upd->close();
+                    if (!empty($to)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $limitReached    = true;
+                        $punchType       = 'completed';
+                        $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
+                    } elseif (!empty($bi)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $punchType       = 'cooldown_break_in';
+                        $limitMessage    = empty($bo)
+                            ? "Multiple scan detected — {$matchedFullName} is already on break today."
+                            : "Multiple scan detected — {$matchedFullName} already completed break today.";
+                    } else {
+                        $upd = $conn->prepare("UPDATE attendance_shift SET break_in = ?, break_out = NULL, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                        $upd->execute();
+                        $upd->close();
+                    }
                 } elseif ($punchType === 'break_out') {
                     if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
-                    if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
-                    if (empty($bi)) throw new Exception("{$matchedFullName} is not currently on break.");
-                    if (!empty($bo)) throw new Exception("{$matchedFullName} already ended break today.");
-                    $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                    $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
-                    $upd->execute();
-                    $upd->close();
+                    if (!empty($to)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $limitReached    = true;
+                        $punchType       = 'completed';
+                        $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
+                    } elseif (empty($bi)) {
+                        throw new Exception("{$matchedFullName} is not currently on break.");
+                    } elseif (!empty($bo)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $punchType       = 'cooldown_break_out';
+                        $limitMessage    = "Multiple scan detected — {$matchedFullName} already ended break today.";
+                    } else {
+                        $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                        $upd->execute();
+                        $upd->close();
+                    }
                 } elseif ($punchType === 'time_out') {
                     if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
-                    if (!empty($to)) throw new Exception("{$matchedFullName} has already clocked Time Out today.");
-                    if (!empty($bi) && empty($bo)) {
-                        $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, time_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                        $upd->bind_param('sssi', $nowStr, $nowStr, $matchedUserId, $shiftRow['id']);
+                    if (!empty($to)) {
+                        $alreadyRecorded = true;
+                        $multipleScanned = true;
+                        $limitReached    = true;
+                        $punchType       = 'cooldown_time_out';
+                        $limitMessage    = "Multiple scan detected — {$matchedFullName} has already clocked Time Out today.";
                     } else {
-                        $upd = $conn->prepare("UPDATE attendance_shift SET time_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                        $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                        if (!empty($bi) && empty($bo)) {
+                            $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, time_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                            $upd->bind_param('sssi', $nowStr, $nowStr, $matchedUserId, $shiftRow['id']);
+                        } else {
+                            $upd = $conn->prepare("UPDATE attendance_shift SET time_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                            $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                        }
+                        $upd->execute();
+                        $upd->close();
                     }
-                    $upd->execute();
-                    $upd->close();
                 }
+            }
+
+            if (!$alreadyRecorded) {
 
                 // Re-fetch updated shift row
                 $rowStmt = $conn->prepare("SELECT * FROM attendance_shift WHERE id = ? LIMIT 1");
@@ -759,12 +820,12 @@ try {
                 'break_in'           => 'Break Start',
                 'break_out'          => 'Break End',
                 'time_out'           => 'Time Out',
-                'cooldown_time_in'   => 'Already Timed In',
-                'cooldown_break_in'  => 'Break Already Started',
-                'cooldown_break_out' => 'Break Already Ended',
-                'cooldown_time_out'  => 'Already Timed Out',
-                'cooldown_checked'   => 'Already Checked',
-                'completed'          => 'Already Done for Today',
+                'cooldown_time_in'   => 'Multiple Scan · Already Timed In',
+                'cooldown_break_in'  => 'Multiple Scan · Break Already Started',
+                'cooldown_break_out' => 'Multiple Scan · Break Already Ended',
+                'cooldown_time_out'  => 'Multiple Scan · Already Timed Out',
+                'cooldown_checked'   => 'Multiple Scan · Already Checked',
+                'completed'          => 'Multiple Scan · Already Done for Today',
             ];
 
             $feedData = fa_build_feed_and_stats($conn, $branchId, $today);
@@ -773,11 +834,13 @@ try {
             fa_json_out([
                 'success' => true,
                 'data'    => [
-                    'punch_type'       => $punchType,
-                    'punch_label'      => $punchLabels[$punchType] ?? $punchType,
-                    'already_recorded' => $alreadyRecorded,
-                    'limit_reached'    => $limitReached,
-                    'limit_message'    => $limitMessage,
+                    'punch_type'             => $punchType,
+                    'punch_label'            => $punchLabels[$punchType] ?? $punchType,
+                    'already_recorded'       => $alreadyRecorded,
+                    'multiple_scanned'       => $multipleScanned,
+                    'cooldown_remaining_sec' => $cooldownRemainingSec,
+                    'limit_reached'          => $limitReached,
+                    'limit_message'          => $limitMessage,
                     'punch_time'       => $nowStr,
                     'similarity'  => round($bestSim, 4),
                     'liveness'    => round($passiveScore, 4),

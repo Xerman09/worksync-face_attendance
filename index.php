@@ -119,6 +119,20 @@ $companyName = get_system_company_name();
                             style="height: 64%; width: 40%; box-shadow: 0 0 0 9999px rgba(9, 9, 11, 0.34);"></div>
                     </div>
 
+                    <!-- Multi-Face Warning Popup -->
+                    <div id="kioskMultiFacePopup" class="hidden absolute inset-0 z-20 bg-zinc-950/55 flex items-center justify-center p-5 pointer-events-none">
+                        <div class="bg-white border border-amber-300 rounded-xl shadow-xl max-w-xs w-full p-5 text-center space-y-2.5">
+                            <div class="w-11 h-11 rounded-full bg-amber-100 border border-amber-300 text-amber-700 flex items-center justify-center mx-auto text-base">
+                                <i class="fa-solid fa-users"></i>
+                            </div>
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-amber-700">Multiple Scan Warning</div>
+                            <h3 id="multiFaceTitle" class="text-sm font-bold text-zinc-900">Multiple Faces Detected</h3>
+                            <p id="multiFaceSub" class="text-xs text-zinc-600">
+                                Only one person can be scanned at a time. Please step aside so one face is visible.
+                            </p>
+                        </div>
+                    </div>
+
                     <!-- Post-Scan Confirmation / Rejection Screen -->
                     <div id="kioskResultOverlay" class="hidden absolute inset-0 z-30 bg-white flex items-center justify-center p-6">
                         <div class="w-full max-w-md space-y-5">
@@ -214,7 +228,7 @@ $companyName = get_system_company_name();
         WorkSync Attendance Terminal &middot; Local biometric check, no photos retained
     </footer>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v9"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v10"></script>
 </body>
 
 </html>
