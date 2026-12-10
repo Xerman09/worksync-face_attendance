@@ -1,0 +1,7 @@
+# Environment overrides (never commit real secrets)
+.env
+.env.local
+uploads/
+*.log
+.DS_Store
+Thumbs.db
