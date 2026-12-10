@@ -197,13 +197,19 @@
         const p = el('camOverlayPrompt');
         const s = el('camOverlaySub');
         const ring = el('camOvalRing');
+        const dot = el('statusDot');
         if (p) p.textContent = prompt;
         if (s) s.textContent = sub;
         if (ring) {
             ring.classList.toggle('border-emerald-400', ok);
-            ring.classList.toggle('kiosk-oval-ok', ok);
-            ring.classList.toggle('border-indigo-400/90', !ok);
-            ring.classList.toggle('kiosk-oval-scanning', !ok);
+            ring.classList.toggle('border-2', ok);
+            ring.classList.toggle('border-white/45', !ok);
+            ring.classList.toggle('border', !ok);
+        }
+        if (dot) {
+            dot.className = ok
+                ? 'w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0'
+                : 'w-2.5 h-2.5 rounded-full bg-zinc-300 shrink-0';
         }
     }
 
@@ -211,22 +217,16 @@
         const pill = el('pillFace');
         if (!pill) return;
         pill.className = ok
-            ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 backdrop-blur-md text-emerald-300 border border-emerald-400/40'
-            : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-950/75 backdrop-blur-md text-slate-300 border border-white/10';
-        pill.innerHTML = `<i class="fa-solid ${ok ? 'fa-face-smile' : 'fa-expand'} text-[10px]"></i> ${escapeHtml(text)}`;
+            ? 'text-[11px] font-semibold text-emerald-700 mono'
+            : 'text-[11px] font-medium text-zinc-500 mono';
+        pill.textContent = text;
     }
 
     function setQualityPill(show, ok = false, text = '') {
-        const pill = el('pillQuality');
-        if (!pill) return;
-        if (!show) {
-            pill.classList.add('hidden');
-            return;
+        if (show && !ok && text) {
+            const dot = el('statusDot');
+            if (dot) dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0';
         }
-        pill.className = ok
-            ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 backdrop-blur-md text-emerald-300 border border-emerald-400/40'
-            : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/20 backdrop-blur-md text-amber-300 border border-amber-400/40';
-        pill.innerHTML = `<i class="fa-solid ${ok ? 'fa-check' : 'fa-triangle-exclamation'} text-[9px]"></i> ${escapeHtml(text)}`;
     }
 
     async function ensureModelsLoaded() {
@@ -369,17 +369,17 @@
 
         if (isSuccess) {
             avatar.src = opts.avatarUrl || 'assets/img/default-avatar.svg';
-            avatar.className = 'w-24 h-24 rounded-2xl object-cover border-2 border-emerald-400 shadow-lg bg-slate-800 mx-auto';
-            iconWrap.className = 'absolute -bottom-2 -right-2 w-9 h-9 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center border-2 border-slate-950 shadow';
-            iconEl.className   = 'fa-solid fa-check text-sm';
-            badge.className    = 'inline-flex items-center px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 mb-2';
+            avatar.className = 'w-16 h-16 rounded-xl object-cover border border-zinc-200 bg-zinc-100';
+            iconWrap.className = 'absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center border-2 border-white';
+            iconEl.className   = 'fa-solid fa-check text-[10px]';
+            badge.className    = 'text-[11px] font-bold uppercase tracking-wider text-emerald-700';
             badge.textContent  = opts.badgeText || 'Verified';
         } else {
             avatar.src = 'assets/img/default-avatar.svg';
-            avatar.className = 'w-24 h-24 rounded-2xl object-cover border-2 border-rose-400 shadow-lg bg-slate-800 mx-auto';
-            iconWrap.className = 'absolute -bottom-2 -right-2 w-9 h-9 rounded-full bg-rose-500 text-white flex items-center justify-center border-2 border-slate-950 shadow';
-            iconEl.className   = 'fa-solid fa-xmark text-sm';
-            badge.className    = 'inline-flex items-center px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-400/40 mb-2';
+            avatar.className = 'w-16 h-16 rounded-xl object-cover border border-rose-200 bg-rose-50';
+            iconWrap.className = 'absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center border-2 border-white';
+            iconEl.className   = 'fa-solid fa-xmark text-[10px]';
+            badge.className    = 'text-[11px] font-bold uppercase tracking-wider text-rose-700';
             badge.textContent  = 'Not Recognized';
         }
 
@@ -762,7 +762,7 @@
             el('branchNameLabel').textContent = d.branch ? d.branch.name : 'WorkSync Kiosk';
             el('tzLabel').textContent = currentTzName;
             const enr = d.stats ? Number(d.stats.enrolled_faces || 0) : 0;
-            el('enrolledLabel').textContent = `${enr} Face ID${enr === 1 ? '' : 's'} enrolled`;
+            el('enrolledLabel').textContent = `${enr} registered`;
 
             const admForm   = el('adminLoginForm');
             const brPanel   = el('adminBranchPanel');
