@@ -139,6 +139,12 @@ $portalBaseUrl = fa_get_portal_base_url();
                                 </div>
                             </div>
 
+                            <!-- Notice Banner (for Completed-Day Limit or Cooldown) -->
+                            <div id="resNoticeBox" class="hidden px-3.5 py-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium flex items-start gap-2">
+                                <i class="fa-solid fa-circle-info mt-0.5 shrink-0"></i>
+                                <span id="resNoticeText"></span>
+                            </div>
+
                             <!-- Sharp 4-column Timetable with 1px Hairline Dividers -->
                             <div class="grid grid-cols-4 border border-zinc-200 rounded-xl divide-x divide-zinc-200 bg-zinc-50 text-center">
                                 <div class="py-2.5 px-1.5">
@@ -266,7 +272,7 @@ $portalBaseUrl = fa_get_portal_base_url();
         </div>
     </div>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v5"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v6"></script>
 </body>
 
 </html>

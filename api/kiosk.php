@@ -648,7 +648,7 @@ try {
                 $rowStmt->close();
             }
 
-            // Resolve punch type with 60s anti-double-punch protection in auto mode
+            // Resolve punch type & enforce daily limit (1 completed shift per day)
             $ti = $shiftRow['time_in'];
             $bi = $shiftRow['break_in'];
             $bo = $shiftRow['break_out'];
@@ -657,32 +657,48 @@ try {
             $kioskAddr = 'Face Kiosk (' . $branchInfo['name'] . ')';
 
             $alreadyRecorded = false;
-            $punchType = $reqPunchType === 'auto' ? fa_resolve_next_punch($shiftRow) : $reqPunchType;
+            $limitReached    = false;
+            $limitMessage    = '';
+            $isDayCompleted  = (!empty($ti) && !empty($to));
 
-            if ($reqPunchType === 'auto') {
-                // Find latest punch timestamp and label on today's row
-                $lastPunchTs = null;
-                $lastPunchKey = null;
-                foreach (['time_in' => $ti, 'break_in' => $bi, 'break_out' => $bo, 'time_out' => $to] as $k => $tsRaw) {
-                    if (!empty($tsRaw)) {
-                        $t = strtotime((string)$tsRaw);
-                        if ($t !== false && ($lastPunchTs === null || $t >= $lastPunchTs)) {
-                            $lastPunchTs = $t;
-                            $lastPunchKey = $k;
+            if ($isDayCompleted) {
+                $alreadyRecorded = true;
+                $limitReached    = true;
+                $punchType       = 'completed';
+                $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
+            } else {
+                $punchType = $reqPunchType === 'auto' ? fa_resolve_next_punch($shiftRow) : $reqPunchType;
+
+                if ($reqPunchType === 'auto') {
+                    // Find latest punch timestamp and label on today's row
+                    $lastPunchTs  = null;
+                    $lastPunchKey = null;
+                    foreach (['time_in' => $ti, 'break_in' => $bi, 'break_out' => $bo, 'time_out' => $to] as $k => $tsRaw) {
+                        if (!empty($tsRaw)) {
+                            $t = strtotime((string)$tsRaw);
+                            if ($t !== false && ($lastPunchTs === null || $t >= $lastPunchTs)) {
+                                $lastPunchTs  = $t;
+                                $lastPunchKey = $k;
+                            }
                         }
                     }
-                }
-                if ($punchType === null) {
-                    // Shift already completed today -> return friendly status check
+                    if ($punchType === null) {
+                        $alreadyRecorded = true;
+                        $limitReached    = true;
+                        $punchType       = 'completed';
+                        $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
+                    } elseif ($lastPunchTs !== null && (time() - $lastPunchTs) < 60) {
+                        // Prevent accidental immediate next-step punch while standing in front of kiosk
+                        $alreadyRecorded = true;
+                        $punchType       = 'cooldown_' . ($lastPunchKey ?: 'checked');
+                        $limitMessage    = 'Recent punch already recorded less than a minute ago.';
+                    }
+                } elseif ($punchType === null) {
                     $alreadyRecorded = true;
-                    $punchType = 'completed';
-                } elseif ($lastPunchTs !== null && (time() - $lastPunchTs) < 60) {
-                    // Prevent accidental immediate next-step punch while standing in front of kiosk
-                    $alreadyRecorded = true;
-                    $punchType = 'cooldown_' . ($lastPunchKey ?: 'checked');
+                    $limitReached    = true;
+                    $punchType       = 'completed';
+                    $limitMessage    = "You are already done for the day ({$today}). Daily attendance time keeping is already completed.";
                 }
-            } elseif ($punchType === null) {
-                throw new Exception("Hi {$matchedFullName}, your shift for today ({$today}) is already completed.");
             }
 
             if (!$alreadyRecorded) {
@@ -748,7 +764,7 @@ try {
                 'cooldown_break_out' => 'Break Already Ended',
                 'cooldown_time_out'  => 'Already Timed Out',
                 'cooldown_checked'   => 'Already Checked',
-                'completed'          => 'Shift Completed Today',
+                'completed'          => 'Already Done for Today',
             ];
 
             $feedData = fa_build_feed_and_stats($conn, $branchId, $today);
@@ -760,6 +776,8 @@ try {
                     'punch_type'       => $punchType,
                     'punch_label'      => $punchLabels[$punchType] ?? $punchType,
                     'already_recorded' => $alreadyRecorded,
+                    'limit_reached'    => $limitReached,
+                    'limit_message'    => $limitMessage,
                     'punch_time'       => $nowStr,
                     'similarity'  => round($bestSim, 4),
                     'liveness'    => round($passiveScore, 4),

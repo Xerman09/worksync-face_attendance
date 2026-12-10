@@ -362,12 +362,21 @@
         const ov = el('kioskResultOverlay');
         if (!ov) return;
 
-        const iconWrap = el('resStatusIconWrap');
-        const iconEl   = el('resStatusIcon');
-        const badge    = el('resPunchBadge');
-        const avatar   = el('resAvatar');
+        const iconWrap  = el('resStatusIconWrap');
+        const iconEl    = el('resStatusIcon');
+        const badge     = el('resPunchBadge');
+        const avatar    = el('resAvatar');
+        const noticeBox = el('resNoticeBox');
+        const noticeTxt = el('resNoticeText');
 
-        if (isSuccess) {
+        if (isSuccess && opts.limitReached) {
+            avatar.src = opts.avatarUrl || 'assets/img/default-avatar.svg';
+            avatar.className = 'w-16 h-16 rounded-xl object-cover border border-amber-300 bg-zinc-100';
+            iconWrap.className = 'absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-500 text-white flex items-center justify-center border-2 border-white';
+            iconEl.className   = 'fa-solid fa-calendar-check text-[10px]';
+            badge.className    = 'text-[11px] font-bold uppercase tracking-wider text-amber-700';
+            badge.textContent  = opts.badgeText || 'Already Done for Today';
+        } else if (isSuccess) {
             avatar.src = opts.avatarUrl || 'assets/img/default-avatar.svg';
             avatar.className = 'w-16 h-16 rounded-xl object-cover border border-zinc-200 bg-zinc-100';
             iconWrap.className = 'absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center border-2 border-white';
@@ -381,6 +390,16 @@
             iconEl.className   = 'fa-solid fa-xmark text-[10px]';
             badge.className    = 'text-[11px] font-bold uppercase tracking-wider text-rose-700';
             badge.textContent  = 'Not Recognized';
+        }
+
+        if (noticeBox && noticeTxt) {
+            if (opts.noticeMessage) {
+                noticeTxt.textContent = opts.noticeMessage;
+                noticeBox.classList.remove('hidden');
+            } else {
+                noticeTxt.textContent = '';
+                noticeBox.classList.add('hidden');
+            }
         }
 
         el('resFullName').textContent = opts.title || '—';
@@ -497,6 +516,8 @@
             showKioskOverlayResult(true, {
                 avatarUrl: emp.avatar_url,
                 badgeText: d.punch_label || 'Checked',
+                limitReached: !!d.limit_reached,
+                noticeMessage: d.limit_message || '',
                 title: emp.full_name || emp.username || 'Employee',
                 subtitle: '@' + (emp.username || '') + (emp.dept_name ? ` · ${emp.dept_name}` : ''),
                 timeInText: fmtTimeOnly(rec.time_in),
