@@ -636,7 +636,7 @@ try {
             $rowStmt->close();
 
             if (!$shiftRow) {
-                $insShift = $conn->prepare("INSERT INTO attendance_shift (branch_id, user_id, work_date, created_at, created_by) VALUES (?, ?, ?, NOW(), ?)");
+                $insShift = $conn->prepare("INSERT INTO attendance_shift (branch_id, user_id, work_date, attendance_source, created_at, created_by) VALUES (?, ?, ?, 'face_recognition', NOW(), ?)");
                 $insShift->bind_param('isss', $branchId, $matchedUserId, $today, $matchedUserId);
                 $insShift->execute();
                 $insShift->close();
@@ -705,7 +705,7 @@ try {
                 if ($punchType === 'time_in') {
                     if (!empty($ti)) throw new Exception("{$matchedFullName} has already clocked Time In today.");
                     if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed today.");
-                    $upd = $conn->prepare("UPDATE attendance_shift SET time_in = ?, time_in_address = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                    $upd = $conn->prepare("UPDATE attendance_shift SET time_in = ?, time_in_address = ?, attendance_source = 'face_recognition', updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
                     $upd->bind_param('sssi', $nowStr, $kioskAddr, $matchedUserId, $shiftRow['id']);
                     $upd->execute();
                     $upd->close();
@@ -714,7 +714,7 @@ try {
                     if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
                     if (!empty($bi) && empty($bo)) throw new Exception("{$matchedFullName} is already on break.");
                     if (!empty($bi) && !empty($bo)) throw new Exception("{$matchedFullName} already completed break today.");
-                    $upd = $conn->prepare("UPDATE attendance_shift SET break_in = ?, break_out = NULL, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                    $upd = $conn->prepare("UPDATE attendance_shift SET break_in = ?, break_out = NULL, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
                     $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
                     $upd->execute();
                     $upd->close();
@@ -723,7 +723,7 @@ try {
                     if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
                     if (empty($bi)) throw new Exception("{$matchedFullName} is not currently on break.");
                     if (!empty($bo)) throw new Exception("{$matchedFullName} already ended break today.");
-                    $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                    $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
                     $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
                     $upd->execute();
                     $upd->close();
@@ -731,10 +731,10 @@ try {
                     if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
                     if (!empty($to)) throw new Exception("{$matchedFullName} has already clocked Time Out today.");
                     if (!empty($bi) && empty($bo)) {
-                        $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, time_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, time_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
                         $upd->bind_param('sssi', $nowStr, $nowStr, $matchedUserId, $shiftRow['id']);
                     } else {
-                        $upd = $conn->prepare("UPDATE attendance_shift SET time_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd = $conn->prepare("UPDATE attendance_shift SET time_out = ?, attendance_source = COALESCE(NULLIF(attendance_source, ''), 'face_recognition'), updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
                         $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
                     }
                     $upd->execute();

@@ -103,6 +103,10 @@ function fa_ensure_tables(mysqli $conn): void
                 KEY `idx_fal_user` (`user_id`, `created_at`)
             )
         ");
+        $chkCol = @$conn->query("SHOW COLUMNS FROM `attendance_shift` LIKE 'attendance_source'");
+        if ($chkCol && $chkCol->num_rows === 0) {
+            @$conn->query("ALTER TABLE `attendance_shift` ADD COLUMN `attendance_source` VARCHAR(32) NULL DEFAULT NULL AFTER `time_in_address`");
+        }
     } catch (\Throwable $ignored) {
     }
 }
