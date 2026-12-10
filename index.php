@@ -82,23 +82,12 @@ $portalBaseUrl = fa_get_portal_base_url();
             <div class="text-right">
                 <div class="flex items-center justify-end gap-2">
                     <span id="kioskClock" class="text-lg sm:text-xl font-semibold text-zinc-900 mono leading-none tracking-tight">--:--:--</span>
-                    <span id="kioskTzBadge" class="inline-flex items-center px-1.5 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-[10px] font-semibold text-zinc-700 mono uppercase tracking-wide">—</span>
+                    <span id="kioskTzBadge" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-[10px] font-semibold text-zinc-700 mono uppercase tracking-wide" title="Active System Timezone">
+                        <i class="fa-regular fa-clock text-[9px] text-zinc-500"></i>
+                        <span id="kioskTzBadgeText">—</span>
+                    </span>
                 </div>
                 <div id="kioskDate" class="text-xs text-zinc-500 mt-1">—</div>
-            </div>
-
-            <div class="relative flex items-center">
-                <label for="kioskTzSelect" class="sr-only">Timezone</label>
-                <i class="fa-regular fa-clock text-[11px] text-zinc-500 absolute left-2.5 pointer-events-none"></i>
-                <select id="kioskTzSelect" title="Active Kiosk Timezone"
-                    class="appearance-none h-9 pl-7 pr-7 rounded-lg bg-zinc-100 hover:bg-zinc-200/80 text-zinc-800 border border-zinc-200 text-xs font-medium focus:outline-none focus:border-zinc-900 cursor-pointer transition-colors">
-                    <option value="America/Chicago">America/Chicago (CST/CDT)</option>
-                    <option value="Asia/Manila">Asia/Manila (PHT)</option>
-                    <option value="America/New_York">America/New_York (EST/EDT)</option>
-                    <option value="America/Los_Angeles">America/Los_Angeles (PST/PDT)</option>
-                    <option value="UTC">UTC</option>
-                </select>
-                <i class="fa-solid fa-chevron-down text-[9px] text-zinc-500 absolute right-2.5 pointer-events-none"></i>
             </div>
 
             <button type="button" id="supervisorTriggerBtn"
@@ -289,7 +278,7 @@ $portalBaseUrl = fa_get_portal_base_url();
         </div>
     </div>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v7"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v8"></script>
 </body>
 
 </html>

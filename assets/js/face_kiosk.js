@@ -26,28 +26,13 @@
     let modelsLoadingPromise = null;
 
     const ALLOWED_TZS = ['America/Chicago', 'Asia/Manila', 'America/New_York', 'America/Los_Angeles', 'UTC'];
-    const TZ_STORAGE_KEY = 'worksync_kiosk_tz';
 
-    function getSavedTz() {
-        try {
-            const v = localStorage.getItem(TZ_STORAGE_KEY);
-            return v && ALLOWED_TZS.includes(v) ? v : '';
-        } catch (_) {
-            return '';
-        }
-    }
-
-    function setSavedTz(tz) {
-        try {
-            if (tz && ALLOWED_TZS.includes(tz)) {
-                localStorage.setItem(TZ_STORAGE_KEY, tz);
-            }
-        } catch (_) {}
-    }
+    // Clear any previously saved client-side timezone override so server/branch timezone stays authoritative
+    try { localStorage.removeItem('worksync_kiosk_tz'); } catch (_) {}
 
     // Clock & metadata
     let serverOffsetMs = 0;
-    let currentTzName  = getSavedTz() || 'America/Chicago';
+    let currentTzName  = 'America/Chicago';
     let currentTzOffsetMin = null;
     let selectedPunchType = 'auto';
 
@@ -156,9 +141,7 @@
     }
 
     function apiUrl(action) {
-        const tz = getSavedTz() || currentTzName;
-        const tzParam = tz && ALLOWED_TZS.includes(tz) ? `&tz=${encodeURIComponent(tz)}` : '';
-        return `${API_URL}?action=${encodeURIComponent(action)}${tzParam}&_t=${Date.now()}`;
+        return `${API_URL}?action=${encodeURIComponent(action)}&_t=${Date.now()}`;
     }
 
     function getTzShortInfo(dateObj, tzName) {
@@ -205,9 +188,9 @@
 
     function updateClockDisplay() {
         const now = new Date(Date.now() + serverOffsetMs);
-        const clockEl = el('kioskClock');
-        const dateEl  = el('kioskDate');
-        const badgeEl = el('kioskTzBadge');
+        const clockEl     = el('kioskClock');
+        const dateEl      = el('kioskDate');
+        const badgeTextEl = el('kioskTzBadgeText') || el('kioskTzBadge');
         if (clockEl) {
             clockEl.textContent = now.toLocaleTimeString('en-US', {
                 timeZone: currentTzName,
@@ -226,17 +209,15 @@
                 year: 'numeric',
             });
         }
-        if (badgeEl) {
-            badgeEl.textContent = getTzShortInfo(now, currentTzName);
+        if (badgeTextEl) {
+            badgeTextEl.textContent = getTzShortInfo(now, currentTzName);
         }
     }
 
     function syncTzUi() {
         const tzLbl   = el('tzLabel');
-        const kSelect = el('kioskTzSelect');
         const aSelect = el('adminTzSelect');
         if (tzLbl) tzLbl.textContent = currentTzName;
-        if (kSelect && ALLOWED_TZS.includes(currentTzName)) kSelect.value = currentTzName;
         if (aSelect && ALLOWED_TZS.includes(currentTzName)) aSelect.value = currentTzName;
         updateClockDisplay();
     }
@@ -969,24 +950,10 @@
                 if (json.success) {
                     currentTzName = chosenTz;
                     currentTzOffsetMin = null;
-                    setSavedTz(chosenTz);
                     syncTzUi();
                     await loadBootstrap();
                     supModal.classList.add('hidden');
                 }
-            });
-        }
-
-        const kioskTzSelect = el('kioskTzSelect');
-        if (kioskTzSelect) {
-            kioskTzSelect.addEventListener('change', async () => {
-                const chosenTz = kioskTzSelect.value;
-                if (!ALLOWED_TZS.includes(chosenTz)) return;
-                currentTzName = chosenTz;
-                currentTzOffsetMin = null;
-                setSavedTz(chosenTz);
-                syncTzUi();
-                await loadBootstrap();
             });
         }
     }
