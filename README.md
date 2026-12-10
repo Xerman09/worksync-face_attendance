@@ -1,18 +1,14 @@
-# WorkSync Face Recognition Attendance System (`worksync-face_attendance`)
+# WorkSync Face Recognition Attendance Kiosk (`worksync-face_attendance`)
 
-Dedicated, self-contained biometric attendance tracking terminal using anti-spoofing facial recognition, designed to run alongside **WorkSync HR Portal** (`../time`) or standalone on any PHP 8.1+ / MySQL server.
+Dedicated hands-free **Facial Recognition Attendance Kiosk** powered by encrypted 128-D face embeddings (`user_face_biometrics`) and the WorkSync database (`time`).
 
-## Features
-- **Zero Raw Image Uploads:** Uses client-side neural inference (`@vladmandic/face-api` ResNet-34 128-D descriptors + 68-point landmarks + expression net). Only numerical vectors ever reach the server.
-- **Anti-Spoofing Protections:**
-  - Virtual camera blocklist (`OBS`, `ManyCam`, `Snap Camera`, `DroidCam`, etc.).
-  - Passive checks (lighting/shadow balance, Laplacian sharpness blur filter, sunglasses/occlusion check, glare detection, landmark micro-movement, unique frame ratio).
-  - Randomized active liveness micro-challenge (`Blink once` or `Give a brief smile`).
-  - Server-side single-use 60s cryptographic nonces + rate limiting (`face_attendance_nonces`).
-- **Encryption at Rest & 1:N Matching:** Decrypts enrolled **AES-256-GCM** face vectors (`user_face_biometrics`) using per-user Additional Authenticated Data (AAD) and runs 1:N cosine similarity matching with ambiguity protection.
-- **Direct Shift Logging:** Records `Time In`, `Break In`, `Break Out`, and `Time Out` directly into `attendance_shift` and logs every biometric check in `face_attendance_logs`.
+## Kiosk Behavior
+- **Instant Live Camera Screen:** Opens directly into a clutter-free, full-focus webcam attendance terminal with live server clock and zero extra buttons.
+- **Hands-Free Capture:** Automatically detects when an employee steps in front of the camera, runs passive anti-spoofing + a quick liveness prompt (`blink once` or `smile`), extracts 3 consistent 128-D vectors, matches 1:N against AES-256-GCM encrypted branch biometrics, displays confirmation, and resets cleanly for the next employee.
+- **Anti-Double-Punch Protection:** Automatic punches enforce a 60-second cooldown (`Already Checked In`) so lingering in front of the camera never accidentally triggers an immediate `Time Out`.
+- **Zero Raw Image Uploads:** All neural inference runs client-side in the browser; only numerical vectors are transmitted.
 
 ## Setup (Standalone or Colocated)
-1. Copy `.env.example` to `.env` if deploying standalone (if placed inside the same parent directory as `../time/.env`, WorkSync loads `../time/.env` automatically).
-2. Ensure `JWT_SECRET` (or `FACE_ENCRYPTION_KEY`) matches your WorkSync HR Portal so enrolled face embeddings decrypt seamlessly.
-3. Access via `https://your-domain/face_attendance/` (or `http://localhost/time_system/face_attendance/` for local development — `getUserMedia` requires HTTPS or localhost).
+1. Copy `.env.example` to `.env` when deploying standalone (when placed alongside `../time/.env`, WorkSync loads `../time/.env` automatically).
+2. Ensure `JWT_SECRET` (or `FACE_ENCRYPTION_KEY`) matches your WorkSync HR Portal so enrolled face embeddings decrypt identically.
+3. Open `https://your-domain/face_attendance/` (or `http://localhost/time_system/face_attendance/` locally — `getUserMedia` requires HTTPS or localhost).

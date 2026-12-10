@@ -1,10 +1,13 @@
 /**
- * WorkSync Face Attendance Terminal Engine (/face_attendance)
+ * WorkSync Continuous Hands-Free Face Attendance Kiosk Engine (/face_attendance)
  *
- * Security & Privacy guarantees:
- *  - All AI landmark, liveness, quality, and 128-D ResNet-34 descriptor extraction runs in the browser.
- *  - Zero raw camera frames or images ever leave the browser or touch disk.
- *  - Enforces server-issued single-use 60s nonces + randomized active liveness + passive anti-spoof checks.
+ * Opens straight into live webcam scanning with zero required button clicks:
+ *  - Auto-loads TensorFlow.js face models & hardware getUserMedia camera on page open.
+ *  - Continuously monitors for a single live human face.
+ *  - On face entry: acquires a single-use server nonce, validates passive anti-spoof + quality +
+ *    quick randomized active liveness (`blink_once` or `smile`), extracts 3 consistent 128-D
+ *    vectors, matches against encrypted AES-256-GCM branch biometrics, shows confirmation,
+ *    pauses briefly for cooldown, and automatically returns to scanning for the next employee.
  */
 (function () {
     'use strict';
@@ -22,35 +25,30 @@
     let modelsLoaded = false;
     let modelsLoadingPromise = null;
 
-    // Server clock offset
+    // Clock & metadata
     let serverOffsetMs = 0;
     let currentTzName  = 'America/Chicago';
 
-    // Selected punch mode: 'auto' | 'time_in' | 'break_in' | 'break_out' | 'time_out'
-    let selectedPunchType = 'auto';
-
-    // Camera / scan state
+    // Camera & loop state
     let mediaStream = null;
     let rafId = null;
-    let scanning = false;
+    let cameraReady = false;
+    let loopRunning = false;
     let submitting = false;
+    let cooldownUntilMs = 0;
     let offscreenCanvas = null;
     let offscreenCtx = null;
 
-    // Active liveness & telemetry
-    let sessionNonce = '';
-    let sessionChallenges = [];
-    let currentChallengeIdx = 0;
-    let completedChallenges = [];
-    let sessionStartMs = 0;
-    let sessionDeadlineMs = 0;
+    // Active challenge session (allocated automatically when a face appears)
+    let activeSession = null; // { nonce, challenges, idx, completed, startMs, expiresAtMs }
+    let requestingSession = false;
 
+    // Per-scan biometric telemetry
     let baselineEAR = null;
     let baselineMouthRatio = null;
     let blinkState = 'open';
     let blinkCount = 0;
     let holdCounter = 0;
-
     let frameCount = 0;
     let uniqueFrameCount = 0;
     let lastFrameSig = '';
@@ -58,7 +56,6 @@
     let lastNosePos = null;
     let glareScores = [];
     let qualityScores = [];
-    let yawSamples = [];
     let capturedDescriptors = [];
     let capturingNeutral = false;
 
@@ -153,7 +150,7 @@
             if (dateEl) {
                 dateEl.textContent = now.toLocaleDateString('en-US', {
                     timeZone: currentTzName,
-                    weekday: 'long',
+                    weekday: 'short',
                     month: 'short',
                     day: '2-digit',
                     year: 'numeric',
@@ -174,27 +171,25 @@
         return `${h12}:${String(mm).padStart(2, '0')}:${String(ss || 0).padStart(2, '0')} ${ampm}`;
     }
 
-    function setBanner(msg, level = 'info') {
-        const box = el('scanBanner');
-        const txt = el('scanBannerText');
-        const ico = el('scanBannerIcon');
-        if (!box || !txt) return;
-
-        box.className = 'p-3.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2.5 transition-colors';
-        if (level === 'success') {
-            box.classList.add('bg-emerald-500/15', 'border-emerald-500/40', 'text-emerald-200');
-            if (ico) ico.className = 'fa-solid fa-circle-check text-emerald-400 shrink-0';
-        } else if (level === 'error') {
-            box.classList.add('bg-rose-500/15', 'border-rose-500/40', 'text-rose-200');
-            if (ico) ico.className = 'fa-solid fa-triangle-exclamation text-rose-400 shrink-0';
-        } else if (level === 'active') {
-            box.classList.add('bg-indigo-500/15', 'border-indigo-400/40', 'text-indigo-100');
-            if (ico) ico.className = 'fa-solid fa-shield-halved text-indigo-400 shrink-0';
-        } else {
-            box.classList.add('bg-slate-800/70', 'border-slate-700', 'text-slate-300');
-            if (ico) ico.className = 'fa-solid fa-circle-info text-slate-400 shrink-0';
+    function resetScanTelemetry() {
+        activeSession = null;
+        baselineEAR = null;
+        baselineMouthRatio = null;
+        blinkState = 'open';
+        blinkCount = 0;
+        holdCounter = 0;
+        frameCount = 0;
+        uniqueFrameCount = 0;
+        lastFrameSig = '';
+        landmarkJitterSamples = [];
+        lastNosePos = null;
+        glareScores = [];
+        qualityScores = [];
+        capturedDescriptors = [];
+        capturingNeutral = false;
+        if (offscreenCtx && offscreenCanvas) {
+            offscreenCtx.clearRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
         }
-        txt.textContent = msg;
     }
 
     function setOverlay(prompt, sub = '', ok = false) {
@@ -205,17 +200,32 @@
         if (s) s.textContent = sub;
         if (ring) {
             ring.classList.toggle('border-emerald-400', ok);
-            ring.classList.toggle('border-indigo-400', !ok);
+            ring.classList.toggle('kiosk-oval-ok', ok);
+            ring.classList.toggle('border-indigo-400/90', !ok);
+            ring.classList.toggle('kiosk-oval-scanning', !ok);
         }
     }
 
-    function updateCheckPill(id, ok, label) {
-        const node = el(id);
-        if (!node) return;
-        node.className = ok
-            ? 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-            : 'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30';
-        node.innerHTML = `<i class="fa-solid ${ok ? 'fa-check' : 'fa-circle-exclamation'} text-[9px]"></i> ${escapeHtml(label)}`;
+    function setFacePill(ok, text) {
+        const pill = el('pillFace');
+        if (!pill) return;
+        pill.className = ok
+            ? 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 backdrop-blur-md text-emerald-300 border border-emerald-400/40'
+            : 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-950/75 backdrop-blur-md text-slate-300 border border-white/10';
+        pill.innerHTML = `<i class="fa-solid ${ok ? 'fa-face-smile' : 'fa-expand'} text-[10px]"></i> ${escapeHtml(text)}`;
+    }
+
+    function setQualityPill(show, ok = false, text = '') {
+        const pill = el('pillQuality');
+        if (!pill) return;
+        if (!show) {
+            pill.classList.add('hidden');
+            return;
+        }
+        pill.className = ok
+            ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 backdrop-blur-md text-emerald-300 border border-emerald-400/40'
+            : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/20 backdrop-blur-md text-amber-300 border border-amber-400/40';
+        pill.innerHTML = `<i class="fa-solid ${ok ? 'fa-check' : 'fa-triangle-exclamation'} text-[9px]"></i> ${escapeHtml(text)}`;
     }
 
     async function ensureModelsLoaded() {
@@ -225,7 +235,7 @@
             throw new Error('Face recognition AI library did not load. Check network access.');
         }
 
-        setBanner('Loading biometric neural models (first scan only)...', 'active');
+        setOverlay('Loading Face Recognition AI...', 'Preparing biometric scanner');
         modelsLoadingPromise = (async () => {
             await Promise.all([
                 window.faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
@@ -240,37 +250,8 @@
             await modelsLoadingPromise;
         } catch (err) {
             modelsLoadingPromise = null;
-            throw new Error('Failed to load AI models: ' + (err.message || err));
+            throw err;
         }
-    }
-
-    function stopCameraAndPurge() {
-        scanning = false;
-        if (rafId) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-        }
-        if (mediaStream) {
-            mediaStream.getTracks().forEach(t => {
-                try { t.stop(); } catch (_) {}
-            });
-            mediaStream = null;
-        }
-        const video = el('kioskVideo');
-        if (video) {
-            try { video.pause(); } catch (_) {}
-            video.srcObject = null;
-        }
-        if (offscreenCtx && offscreenCanvas) {
-            offscreenCtx.clearRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
-        }
-        capturedDescriptors = [];
-        const activeView = el('cameraActiveWrap');
-        const idleView   = el('cameraIdleWrap');
-        if (activeView) activeView.classList.add('hidden');
-        if (idleView)   idleView.classList.remove('hidden');
-        const startBtn = el('startScanBtn');
-        if (startBtn) startBtn.disabled = false;
     }
 
     function analyzeFrameQualityAndPassive(video, box) {
@@ -369,28 +350,78 @@
         return Math.max(0, Math.min(1, (avgGlare * 0.35) + (microScore * 0.35) + (uniqRatio * 0.30)));
     }
 
-    function showPunchSuccessCard(data) {
-        const card = el('matchResultCard');
-        if (!card) return;
-        const simPct = ((Number(data.similarity) || 0) * 100).toFixed(1);
-        const emp = data.employee || {};
-        const rec = data.record || {};
+    function showKioskOverlayResult(isSuccess, opts) {
+        const ov = el('kioskResultOverlay');
+        if (!ov) return;
 
-        el('resAvatar').src = emp.avatar_url || 'assets/img/default-avatar.svg';
-        el('resFullName').textContent = emp.full_name || emp.username || 'Employee';
-        el('resUsername').textContent = '@' + (emp.username || '') + (emp.dept_name ? ` · ${emp.dept_name}` : '');
-        el('resPunchBadge').textContent = data.punch_label || 'Verified';
-        el('resPunchTime').textContent  = fmtTimeOnly(data.punch_time);
-        el('resMatchPct').textContent   = `${simPct}% match`;
-        el('resShiftIn').textContent    = fmtTimeOnly(rec.time_in);
-        el('resShiftOut').textContent   = fmtTimeOnly(rec.time_out);
-        el('resWorked').textContent     = rec.worked_hms || '00:00:00';
+        const iconWrap = el('resStatusIconWrap');
+        const iconEl   = el('resStatusIcon');
+        const badge    = el('resPunchBadge');
+        const avatar   = el('resAvatar');
 
-        card.classList.remove('hidden');
+        if (isSuccess) {
+            avatar.src = opts.avatarUrl || 'assets/img/default-avatar.svg';
+            avatar.className = 'w-24 h-24 rounded-2xl object-cover border-2 border-emerald-400 shadow-lg bg-slate-800 mx-auto';
+            iconWrap.className = 'absolute -bottom-2 -right-2 w-9 h-9 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center border-2 border-slate-950 shadow';
+            iconEl.className   = 'fa-solid fa-check text-sm';
+            badge.className    = 'inline-flex items-center px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 mb-2';
+            badge.textContent  = opts.badgeText || 'Verified';
+        } else {
+            avatar.src = 'assets/img/default-avatar.svg';
+            avatar.className = 'w-24 h-24 rounded-2xl object-cover border-2 border-rose-400 shadow-lg bg-slate-800 mx-auto';
+            iconWrap.className = 'absolute -bottom-2 -right-2 w-9 h-9 rounded-full bg-rose-500 text-white flex items-center justify-center border-2 border-slate-950 shadow';
+            iconEl.className   = 'fa-solid fa-xmark text-sm';
+            badge.className    = 'inline-flex items-center px-3.5 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-400/40 mb-2';
+            badge.textContent  = 'Not Recognized';
+        }
+
+        el('resFullName').textContent  = opts.title || '—';
+        el('resSubLine').textContent   = opts.subtitle || '';
+        el('resPunchTime').textContent = opts.timeText || '—';
+        el('resWorked').textContent    = opts.workedText || '00:00:00';
+        el('resMatchPct').textContent  = opts.confidenceText || '—';
+
+        ov.classList.remove('hidden');
+
+        // Hold confirmation smoothly on screen, then automatically reset into standby capture
+        cooldownUntilMs = performance.now() + (isSuccess ? 4200 : 3000);
+        setTimeout(() => {
+            ov.classList.add('hidden');
+            resetScanTelemetry();
+        }, isSuccess ? 3800 : 2700);
     }
 
-    async function submitVerifyAndPunch(video) {
-        if (submitting) return;
+    async function allocateChallengeSession() {
+        if (requestingSession) return;
+        requestingSession = true;
+        try {
+            const res = await fetch(`${API_URL}?action=challenge&_t=${Date.now()}`, {
+                method: 'POST',
+                credentials: 'same-origin',
+            });
+            const json = await res.json();
+            if (!json.success) {
+                throw new Error(json.error || 'Could not start scan session.');
+            }
+            const nowMs = performance.now();
+            activeSession = {
+                nonce: json.data.nonce,
+                challenges: json.data.challenges || [],
+                idx: 0,
+                completed: [],
+                startMs: nowMs,
+                expiresAtMs: nowMs + ((json.data.ttl_sec || 60) * 1000),
+            };
+        } catch (err) {
+            setOverlay('Hold on...', err.message || 'Retrying security token', false);
+            cooldownUntilMs = performance.now() + 2000;
+        } finally {
+            requestingSession = false;
+        }
+    }
+
+    async function submitCapturedFace(video) {
+        if (submitting || !activeSession) return;
         submitting = true;
 
         try {
@@ -412,25 +443,24 @@
                 frame_rate: Number(settings.frameRate || 30),
             };
 
-            const avgQuality = qualityScores.length ? qualityScores.reduce((a, b) => a + b, 0) / qualityScores.length : 0.7;
+            const avgQuality   = qualityScores.length ? qualityScores.reduce((a, b) => a + b, 0) / qualityScores.length : 0.7;
             const passiveScore = computePassiveScore();
             const uniqueRatio  = frameCount > 0 ? (uniqueFrameCount / frameCount) : 0;
-            const durationMs   = Math.round(performance.now() - sessionStartMs);
+            const durationMs   = Math.round(performance.now() - activeSession.startMs);
 
-            stopCameraAndPurge();
-            setBanner('Matching encrypted 128-D face vector against branch directory...', 'active');
+            setOverlay('Verifying Identity...', 'Matching encrypted face vector', true);
 
             const res = await fetch(`${API_URL}?action=verify_and_punch&_t=${Date.now()}`, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    nonce: sessionNonce,
-                    punch_type: selectedPunchType,
+                    nonce: activeSession.nonce,
+                    punch_type: 'auto',
                     embedding: finalEmbedding,
                     stream_meta: streamMeta,
                     liveness: {
-                        completed_challenges: completedChallenges,
+                        completed_challenges: activeSession.completed,
                         duration_ms: durationMs,
                         frame_count: frameCount,
                         unique_frame_ratio: Number(uniqueRatio.toFixed(4)),
@@ -443,37 +473,44 @@
 
             const json = await res.json();
             if (!json.success) {
-                throw new Error(json.error || 'Verification failed.');
+                throw new Error(json.error || 'Face verification failed.');
             }
 
+            const d = json.data;
+            const emp = d.employee || {};
+            const rec = d.record || {};
+            const simPct = ((Number(d.similarity) || 0) * 100).toFixed(1) + '%';
+
             playChime(true);
-            showPunchSuccessCard(json.data);
-            renderStatsAndFeed(json.data.stats, json.data.feed);
-            setBanner(`${json.data.punch_label} recorded for ${json.data.employee.full_name}!`, 'success');
+            showKioskOverlayResult(true, {
+                avatarUrl: emp.avatar_url,
+                badgeText: d.punch_label || 'Checked',
+                title: emp.full_name || emp.username || 'Employee',
+                subtitle: '@' + (emp.username || '') + (emp.dept_name ? ` · ${emp.dept_name}` : ''),
+                timeText: fmtTimeOnly(d.punch_time),
+                workedText: rec.worked_hms || '00:00:00',
+                confidenceText: simPct,
+            });
         } catch (err) {
             playChime(false);
-            stopCameraAndPurge();
-            setBanner(err.message || 'Face verification failed.', 'error');
+            showKioskOverlayResult(false, {
+                title: 'Verification Failed',
+                subtitle: err.message || 'Please look straight at the camera in even light.',
+                timeText: '—',
+                workedText: '—',
+                confidenceText: 'Rejected',
+            });
         } finally {
             submitting = false;
         }
     }
 
-    async function detectionLoop() {
-        if (!scanning) return;
+    async function continuousDetectionLoop() {
+        if (!loopRunning) return;
 
         const video = el('kioskVideo');
-        if (!video || video.readyState < 2) {
-            rafId = requestAnimationFrame(detectionLoop);
-            return;
-        }
-
-        const remSec = Math.max(0, Math.ceil((sessionDeadlineMs - performance.now()) / 1000));
-        const timerEl = el('scanTimerPill');
-        if (timerEl) timerEl.textContent = `${remSec}s`;
-        if (remSec <= 0) {
-            stopCameraAndPurge();
-            setBanner('Scan timed out (60s). Tap Start Face Scan to try again.', 'error');
+        if (!cameraReady || !video || video.readyState < 2 || submitting || performance.now() < cooldownUntilMs) {
+            rafId = requestAnimationFrame(continuousDetectionLoop);
             return;
         }
 
@@ -484,56 +521,76 @@
                 .withFaceLandmarks(true)
                 .withFaceExpressions();
 
-            frameCount++;
-
             if (!dets || dets.length === 0) {
-                updateCheckPill('pillFace', false, 'No Face');
-                setOverlay('Position your face inside the oval', 'Look straight at the camera', false);
-                rafId = requestAnimationFrame(detectionLoop);
-                return;
-            }
-            if (dets.length > 1) {
-                updateCheckPill('pillFace', false, `${dets.length} Faces`);
-                setOverlay('One person at a time', 'Multiple faces detected in view', false);
-                rafId = requestAnimationFrame(detectionLoop);
+                setFacePill(false, 'Waiting for Face');
+                setQualityPill(false);
+                setOverlay('Step in front of the camera', 'Attendance checks automatically once your face is detected', false);
+                if (activeSession) {
+                    resetScanTelemetry();
+                }
+                rafId = requestAnimationFrame(continuousDetectionLoop);
                 return;
             }
 
-            updateCheckPill('pillFace', true, '1 Face');
+            if (dets.length > 1) {
+                setFacePill(false, `${dets.length} Faces`);
+                setQualityPill(false);
+                setOverlay('One person at a time', 'Please make sure only one face is in the frame', false);
+                rafId = requestAnimationFrame(continuousDetectionLoop);
+                return;
+            }
+
             const det = dets[0];
             const box = det.detection.box;
             const pts = det.landmarks.positions;
             const vw  = video.videoWidth || 640;
 
             if (box.width < 105 || (box.width / vw) < 0.16) {
-                updateCheckPill('pillLight', false, 'Move Closer');
-                setOverlay('Step slightly closer', 'Fill the oval frame with your face', false);
-                rafId = requestAnimationFrame(detectionLoop);
+                setFacePill(false, 'Too Far');
+                setQualityPill(false);
+                setOverlay('Move slightly closer', 'Center your face inside the oval guide', false);
+                rafId = requestAnimationFrame(continuousDetectionLoop);
                 return;
             }
+
+            // Ensure a live challenge session exists now that a single face is in view
+            if (!activeSession || performance.now() >= activeSession.expiresAtMs) {
+                setFacePill(true, 'Face Detected');
+                if (!requestingSession) {
+                    resetScanTelemetry();
+                    allocateChallengeSession();
+                }
+                rafId = requestAnimationFrame(continuousDetectionLoop);
+                return;
+            }
+
+            setFacePill(true, '1 Face Locked');
+            frameCount++;
 
             const qm = analyzeFrameQualityAndPassive(video, box);
             glareScores.push(qm.glareScore);
             qualityScores.push(qm.qualityScore);
 
-            updateCheckPill('pillLight', qm.lightingOk && qm.glareOk, qm.lightingOk ? (qm.glareOk ? 'Light OK' : 'Glare') : 'Dark / Shadow');
-            updateCheckPill('pillClarity', qm.sharpnessOk && !qm.sunglassesSuspected, qm.sunglassesSuspected ? 'No Sunglasses' : (qm.sharpnessOk ? 'Sharp' : 'Hold Still'));
-
             if (qm.sunglassesSuspected) {
-                setOverlay('Remove sunglasses / tinted eyewear', 'Eyes must be visible for liveness', false);
-                rafId = requestAnimationFrame(detectionLoop);
+                setQualityPill(true, false, 'Remove Eyewear');
+                setOverlay('Remove sunglasses', 'Both eyes must be visible', false);
+                rafId = requestAnimationFrame(continuousDetectionLoop);
                 return;
             }
             if (!qm.lightingOk) {
-                setOverlay('Improve lighting', 'Face an even light source', false);
-                rafId = requestAnimationFrame(detectionLoop);
+                setQualityPill(true, false, 'Adjust Lighting');
+                setOverlay('Move to even lighting', 'Avoid heavy shadows or backlight', false);
+                rafId = requestAnimationFrame(continuousDetectionLoop);
                 return;
             }
             if (!qm.sharpnessOk) {
-                setOverlay('Hold steady', 'Frame is too blurry', false);
-                rafId = requestAnimationFrame(detectionLoop);
+                setQualityPill(true, false, 'Hold Still');
+                setOverlay('Hold still briefly', 'Focusing face details...', false);
+                rafId = requestAnimationFrame(continuousDetectionLoop);
                 return;
             }
+
+            setQualityPill(true, true, 'Good Light');
 
             const nose = pts[30];
             if (lastNosePos) landmarkJitterSamples.push(dist(nose, lastNosePos));
@@ -543,8 +600,6 @@
             const eyeMidX = (pts[36].x + pts[45].x) / 2.0;
             const eyeDist = Math.max(1, dist(pts[36], pts[45]));
             const yaw = (nose.x - eyeMidX) / eyeDist;
-            yawSamples.push(yaw);
-
             const mouthRatio = dist(pts[48], pts[54]) / Math.max(1, dist(pts[2], pts[14]));
 
             if (baselineEAR === null && Math.abs(yaw) < 0.14) {
@@ -554,8 +609,9 @@
                 baselineEAR = baselineEAR * 0.9 + ear * 0.1;
             }
 
-            if (!capturingNeutral && currentChallengeIdx < sessionChallenges.length) {
-                const ch = sessionChallenges[currentChallengeIdx];
+            // Step 1: Active Liveness Challenge
+            if (!capturingNeutral && activeSession.idx < activeSession.challenges.length) {
+                const ch = activeSession.challenges[activeSession.idx];
                 let passed = false;
 
                 if (ch.code === 'blink_once') {
@@ -582,48 +638,51 @@
                 }
 
                 if (passed) {
-                    completedChallenges.push({
+                    activeSession.completed.push({
                         code: ch.code,
-                        completed_at_ms: Math.round(performance.now() - sessionStartMs),
+                        completed_at_ms: Math.round(performance.now() - activeSession.startMs),
                     });
-                    currentChallengeIdx++;
+                    activeSession.idx++;
                     blinkCount = 0;
                     blinkState = 'open';
                     holdCounter = 0;
-                    if (currentChallengeIdx >= sessionChallenges.length) {
+                    if (activeSession.idx >= activeSession.challenges.length) {
                         capturingNeutral = true;
                     }
                 }
-            } else if (capturingNeutral) {
+            }
+            // Step 2: Capture 3 neutral 128-D descriptors & verify
+            else if (capturingNeutral) {
                 if (Math.abs(yaw) > 0.20) {
-                    setOverlay('Look straight ahead', 'Center your face to match', false);
+                    setOverlay('Look straight at the camera', 'Center your face', false);
                 } else {
-                    setOverlay('Liveness Verified — Matching Face...', `Capturing vector ${capturedDescriptors.length + 1} / 3`, true);
+                    setOverlay('Capturing Face...', `Reading biometric vector (${capturedDescriptors.length + 1}/3)`, true);
                     const fullDet = await window.faceapi
                         .detectSingleFace(video, opts)
                         .withFaceLandmarks(true)
                         .withFaceDescriptor();
+
                     if (fullDet && fullDet.descriptor && fullDet.descriptor.length === 128) {
                         capturedDescriptors.push(Array.from(fullDet.descriptor));
                         if (capturedDescriptors.length >= 3) {
-                            await submitVerifyAndPunch(video);
-                            return;
+                            await submitCapturedFace(video);
                         }
                     }
                 }
             }
         } catch (err) {
-            console.warn('Kiosk loop warning:', err);
+            console.warn('Kiosk detection warning:', err);
         }
 
-        if (scanning) {
-            rafId = requestAnimationFrame(detectionLoop);
+        if (loopRunning) {
+            rafId = requestAnimationFrame(continuousDetectionLoop);
         }
     }
 
-    async function startFaceScan() {
-        const startBtn = el('startScanBtn');
-        if (startBtn) startBtn.disabled = true;
+    async function startKioskCamera() {
+        const fallbackEl = el('cameraFallbackOverlay');
+        const fallbackMsg = el('cameraFallbackMsg');
+        if (fallbackEl) fallbackEl.classList.add('hidden');
 
         try {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -632,36 +691,11 @@
 
             await ensureModelsLoaded();
 
-            setBanner('Issuing anti-replay security nonce...', 'active');
-            const chRes = await fetch(`${API_URL}?action=challenge&_t=${Date.now()}`, {
-                method: 'POST',
-                credentials: 'same-origin',
-            });
-            const chJson = await chRes.json();
-            if (!chJson.success) throw new Error(chJson.error || 'Could not start scan session.');
+            setOverlay('Opening Kiosk Camera...', 'Starting continuous face capture');
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+            }
 
-            sessionNonce        = chJson.data.nonce;
-            sessionChallenges   = chJson.data.challenges || [];
-            currentChallengeIdx = 0;
-            completedChallenges = [];
-            baselineEAR         = null;
-            baselineMouthRatio  = null;
-            blinkState          = 'open';
-            blinkCount          = 0;
-            holdCounter         = 0;
-            frameCount          = 0;
-            uniqueFrameCount    = 0;
-            lastFrameSig        = '';
-            landmarkJitterSamples = [];
-            lastNosePos         = null;
-            glareScores         = [];
-            qualityScores       = [];
-            yawSamples          = [];
-            capturedDescriptors = [];
-            capturingNeutral    = false;
-            submitting          = false;
-
-            setBanner('Starting hardware camera...', 'active');
             mediaStream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: 'user', width: { ideal: 640, min: 320 }, height: { ideal: 480, min: 240 }, frameRate: { ideal: 30, min: 15 } },
                 audio: false,
@@ -669,85 +703,29 @@
 
             const track = mediaStream.getVideoTracks()[0];
             if (track && isVirtualCamera(track.label)) {
-                stopCameraAndPurge();
-                throw new Error(`Virtual camera blocked ("${track.label}").`);
+                mediaStream.getTracks().forEach(t => t.stop());
+                mediaStream = null;
+                throw new Error(`Virtual camera blocked ("${track.label}"). Connect a real webcam.`);
             }
 
             const video = el('kioskVideo');
             video.srcObject = mediaStream;
             await video.play();
 
-            const activeView = el('cameraActiveWrap');
-            const idleView   = el('cameraIdleWrap');
-            if (idleView)   idleView.classList.add('hidden');
-            if (activeView) activeView.classList.remove('hidden');
+            cameraReady = true;
+            setFacePill(false, 'Waiting for Face');
+            setOverlay('Step in front of the camera', 'Attendance checks automatically once your face is detected');
 
-            sessionStartMs    = performance.now();
-            sessionDeadlineMs = sessionStartMs + ((chJson.data.ttl_sec || 60) * 1000);
-            scanning = true;
-
-            setBanner('Complete the quick liveness prompt shown over the camera.', 'active');
-            rafId = requestAnimationFrame(detectionLoop);
-        } catch (err) {
-            stopCameraAndPurge();
-            setBanner(err.message || 'Could not start camera.', 'error');
-        }
-    }
-
-    function renderStatsAndFeed(stats, feed) {
-        if (stats) {
-            el('statEnrolled').textContent  = String(stats.enrolled_faces ?? 0);
-            el('statPresent').textContent   = String(stats.present_today ?? 0);
-            el('statOnBreak').textContent   = String(stats.on_break ?? 0);
-            el('statCompleted').textContent = String(stats.completed ?? 0);
-        }
-
-        const tbody = el('feedTbody');
-        if (!tbody) return;
-        if (!feed || !feed.length) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="5" class="py-12 text-center text-slate-400 text-sm">
-                        No attendance punches recorded yet today.
-                    </td>
-                </tr>`;
-            return;
-        }
-
-        tbody.innerHTML = feed.map(row => {
-            let statusBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">Working</span>';
-            if (row.status === 'on_break') {
-                statusBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30">On Break</span>';
-            } else if (row.status === 'completed') {
-                statusBadge = '<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">Completed</span>';
+            if (!loopRunning) {
+                loopRunning = true;
+                rafId = requestAnimationFrame(continuousDetectionLoop);
             }
-
-            const simHtml = row.last_similarity != null
-                ? `<span class="text-[10px] font-mono text-emerald-400">${(row.last_similarity * 100).toFixed(1)}% face</span>`
-                : '<span class="text-[10px] text-slate-500">standard</span>';
-
-            return `
-                <tr class="hover:bg-slate-800/40 transition-colors">
-                    <td class="px-4 py-3">
-                        <div class="flex items-center gap-2.5">
-                            <img src="${escapeHtml(row.avatar_url)}" alt="" class="w-8 h-8 rounded-lg object-cover bg-slate-800 border border-slate-700 shrink-0" onerror="this.src='assets/img/default-avatar.svg';" />
-                            <div class="min-w-0">
-                                <div class="font-semibold text-white text-xs truncate">${escapeHtml(row.full_name)}</div>
-                                <div class="text-[11px] text-slate-400 truncate">@${escapeHtml(row.username)}${row.dept_name ? ' · ' + escapeHtml(row.dept_name) : ''}</div>
-                            </div>
-                        </div>
-                    </td>
-                    <td class="px-3 py-3 text-center font-mono text-xs text-slate-200">${escapeHtml(fmtTimeOnly(row.time_in))}</td>
-                    <td class="px-3 py-3 text-center font-mono text-xs text-slate-300">${escapeHtml(fmtTimeOnly(row.time_out))}</td>
-                    <td class="px-3 py-3 text-center font-mono text-xs font-semibold text-indigo-300">${escapeHtml(row.worked_hms)}</td>
-                    <td class="px-3 py-3 text-right">
-                        <div class="flex flex-col items-end gap-1">
-                            ${statusBadge}
-                            ${simHtml}
-                        </div>
-                    </td>
-                </tr>`;
-        }).join('');
+        } catch (err) {
+            cameraReady = false;
+            setFacePill(false, 'Camera Offline');
+            if (fallbackMsg) fallbackMsg.textContent = err.message || 'Unable to start webcam.';
+            if (fallbackEl) fallbackEl.classList.remove('hidden');
+        }
     }
 
     async function loadBootstrap() {
@@ -757,108 +735,92 @@
                 cache: 'no-store',
             });
             const json = await res.json();
-            if (!json.success) throw new Error(json.error || 'Failed to load kiosk.');
+            if (!json.success) return;
 
             const d = json.data;
             currentTzName  = d.tz_name || 'America/Chicago';
             serverOffsetMs = (Number(d.server_time || 0) * 1000) - Date.now();
 
-            el('branchNameLabel').textContent = d.branch ? `${d.branch.name} (Branch #${d.branch.acc_no})` : 'WorkSync Branch';
+            el('branchNameLabel').textContent = d.branch ? d.branch.name : 'WorkSync Kiosk';
             el('tzLabel').textContent = currentTzName;
+            const enr = d.stats ? Number(d.stats.enrolled_faces || 0) : 0;
+            el('enrolledLabel').textContent = `${enr} Face ID${enr === 1 ? '' : 's'} enrolled`;
 
-            const branchSelWrap = el('adminBranchSelectWrap');
-            const branchSel     = el('adminBranchSelect');
-            const unlockBtn     = el('adminUnlockBtn');
+            const admForm   = el('adminLoginForm');
+            const brPanel   = el('adminBranchPanel');
+            const brSelect  = el('adminBranchSelect');
 
             if (d.is_admin && Array.isArray(d.branches) && d.branches.length) {
-                branchSelWrap.classList.remove('hidden');
-                unlockBtn.classList.add('hidden');
-                branchSel.innerHTML = d.branches.map(b =>
+                admForm.classList.add('hidden');
+                brPanel.classList.remove('hidden');
+                brSelect.innerHTML = d.branches.map(b =>
                     `<option value="${b.acc_no}" ${Number(b.acc_no) === Number(d.branch.acc_no) ? 'selected' : ''}>${escapeHtml(b.name)} (#${b.acc_no})</option>`
                 ).join('');
             } else {
-                branchSelWrap.classList.add('hidden');
-                unlockBtn.classList.remove('hidden');
+                admForm.classList.remove('hidden');
+                brPanel.classList.add('hidden');
             }
-
-            renderStatsAndFeed(d.stats, d.feed);
-        } catch (err) {
-            setBanner(err.message || 'Could not load kiosk status.', 'error');
-        }
+        } catch (_) {}
     }
 
     function bindEvents() {
-        document.querySelectorAll('.punch-mode-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                selectedPunchType = btn.dataset.punch || 'auto';
-                document.querySelectorAll('.punch-mode-btn').forEach(b => {
-                    b.classList.toggle('active-mode', b.dataset.punch === selectedPunchType);
-                });
-            });
-        });
+        const retryBtn = el('retryCameraBtn');
+        if (retryBtn) retryBtn.addEventListener('click', startKioskCamera);
 
-        const startBtn = el('startScanBtn');
-        const stopBtn  = el('stopScanBtn');
-        const refreshFeedBtn = el('refreshFeedBtn');
-        if (startBtn) startBtn.addEventListener('click', startFaceScan);
-        if (stopBtn)  stopBtn.addEventListener('click', () => {
-            stopCameraAndPurge();
-            setBanner('Camera stopped.', 'info');
-        });
-        if (refreshFeedBtn) refreshFeedBtn.addEventListener('click', loadBootstrap);
+        const gearBtn  = el('supervisorTriggerBtn');
+        const supModal = el('supervisorModal');
+        const closeSup = el('closeSupModalBtn');
+        const admForm  = el('adminLoginForm');
+        const brSelect = el('adminBranchSelect');
 
-        // Admin switch branch
-        const branchSel = el('adminBranchSelect');
-        if (branchSel) {
-            branchSel.addEventListener('change', async () => {
-                const res = await fetch(`${API_URL}?action=select_branch`, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ branch_id: Number(branchSel.value) }),
-                });
-                const json = await res.json();
-                if (json.success) {
-                    await loadBootstrap();
-                    setBanner('Switched kiosk branch.', 'success');
-                }
-            });
+        if (gearBtn && supModal) {
+            gearBtn.addEventListener('click', () => supModal.classList.remove('hidden'));
         }
-
-        // Supervisor Unlock Modal
-        const unlockBtn  = el('adminUnlockBtn');
-        const adminModal = el('adminLoginModal');
-        const closeAdm   = el('closeAdminModalBtn');
-        const admForm    = el('adminLoginForm');
-        if (unlockBtn && adminModal) {
-            unlockBtn.addEventListener('click', () => adminModal.classList.remove('hidden'));
+        if (closeSup && supModal) {
+            closeSup.addEventListener('click', () => supModal.classList.add('hidden'));
         }
-        if (closeAdm && adminModal) {
-            closeAdm.addEventListener('click', () => adminModal.classList.add('hidden'));
+        if (supModal) {
+            supModal.addEventListener('click', (e) => {
+                if (e.target === supModal) supModal.classList.add('hidden');
+            });
         }
         if (admForm) {
             admForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
-                const username = el('admUser').value.trim();
-                const password = el('admPass').value;
-                const errEl    = el('admLoginErr');
+                const errEl = el('admLoginErr');
                 errEl.classList.add('hidden');
                 try {
                     const res = await fetch(`${API_URL}?action=admin_login`, {
                         method: 'POST',
                         credentials: 'same-origin',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ username, password }),
+                        body: JSON.stringify({
+                            username: el('admUser').value.trim(),
+                            password: el('admPass').value,
+                        }),
                     });
                     const json = await res.json();
-                    if (!json.success) throw new Error(json.error || 'Login failed.');
-                    adminModal.classList.add('hidden');
+                    if (!json.success) throw new Error(json.error || 'Invalid credentials.');
                     el('admPass').value = '';
                     await loadBootstrap();
-                    setBanner(`Supervisor signed in (@${json.data.username}).`, 'success');
                 } catch (err) {
                     errEl.textContent = err.message;
                     errEl.classList.remove('hidden');
+                }
+            });
+        }
+        if (brSelect) {
+            brSelect.addEventListener('change', async () => {
+                const res = await fetch(`${API_URL}?action=select_branch`, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ branch_id: Number(brSelect.value) }),
+                });
+                const json = await res.json();
+                if (json.success) {
+                    await loadBootstrap();
+                    supModal.classList.add('hidden');
                 }
             });
         }
@@ -868,6 +830,7 @@
         bindEvents();
         await loadBootstrap();
         startClockLoop();
-        setInterval(loadBootstrap, 30000);
+        await startKioskCamera();
+        setInterval(loadBootstrap, 60000);
     })();
 })();

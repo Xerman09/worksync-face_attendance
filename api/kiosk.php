@@ -626,12 +626,7 @@ try {
                 $rowStmt->close();
             }
 
-            // Resolve punch type
-            $punchType = $reqPunchType === 'auto' ? fa_resolve_next_punch($shiftRow) : $reqPunchType;
-            if ($punchType === null) {
-                throw new Exception("Hi {$matchedFullName}, your shift for today ({$today}) is already completed.");
-            }
-
+            // Resolve punch type with 60s anti-double-punch protection in auto mode
             $ti = $shiftRow['time_in'];
             $bi = $shiftRow['break_in'];
             $bo = $shiftRow['break_out'];
@@ -639,59 +634,93 @@ try {
             $nowStr = date('Y-m-d H:i:s');
             $kioskAddr = 'Face Kiosk (' . $branchInfo['name'] . ')';
 
-            if ($punchType === 'time_in') {
-                if (!empty($ti)) throw new Exception("{$matchedFullName} has already clocked Time In today.");
-                if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed today.");
-                $upd = $conn->prepare("UPDATE attendance_shift SET time_in = ?, time_in_address = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                $upd->bind_param('sssi', $nowStr, $kioskAddr, $matchedUserId, $shiftRow['id']);
-                $upd->execute();
-                $upd->close();
-            } elseif ($punchType === 'break_in') {
-                if (empty($ti)) throw new Exception("{$matchedFullName} must Time In before starting break.");
-                if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
-                if (!empty($bi) && empty($bo)) throw new Exception("{$matchedFullName} is already on break.");
-                if (!empty($bi) && !empty($bo)) throw new Exception("{$matchedFullName} already completed break today.");
-                $upd = $conn->prepare("UPDATE attendance_shift SET break_in = ?, break_out = NULL, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
-                $upd->execute();
-                $upd->close();
-            } elseif ($punchType === 'break_out') {
-                if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
-                if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
-                if (empty($bi)) throw new Exception("{$matchedFullName} is not currently on break.");
-                if (!empty($bo)) throw new Exception("{$matchedFullName} already ended break today.");
-                $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
-                $upd->execute();
-                $upd->close();
-            } elseif ($punchType === 'time_out') {
-                if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
-                if (!empty($to)) throw new Exception("{$matchedFullName} has already clocked Time Out today.");
-                if (!empty($bi) && empty($bo)) {
-                    $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, time_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                    $upd->bind_param('sssi', $nowStr, $nowStr, $matchedUserId, $shiftRow['id']);
-                } else {
-                    $upd = $conn->prepare("UPDATE attendance_shift SET time_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
-                    $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+            $alreadyRecorded = false;
+            $punchType = $reqPunchType === 'auto' ? fa_resolve_next_punch($shiftRow) : $reqPunchType;
+
+            if ($reqPunchType === 'auto') {
+                // Find latest punch timestamp on today's row
+                $lastPunchTs = null;
+                foreach ([$ti, $bi, $bo, $to] as $tsRaw) {
+                    if (!empty($tsRaw)) {
+                        $t = strtotime((string)$tsRaw);
+                        if ($t !== false && ($lastPunchTs === null || $t > $lastPunchTs)) {
+                            $lastPunchTs = $t;
+                        }
+                    }
                 }
-                $upd->execute();
-                $upd->close();
+                if ($punchType === null) {
+                    // Shift already completed today -> return friendly status check
+                    $alreadyRecorded = true;
+                    $punchType = 'completed';
+                } elseif ($lastPunchTs !== null && (time() - $lastPunchTs) < 60) {
+                    // Prevent accidental immediate Time Out right after Time In while standing in front of kiosk
+                    $alreadyRecorded = true;
+                    $punchType = 'cooldown';
+                }
+            } elseif ($punchType === null) {
+                throw new Exception("Hi {$matchedFullName}, your shift for today ({$today}) is already completed.");
             }
 
-            // Re-fetch updated shift row
-            $rowStmt = $conn->prepare("SELECT * FROM attendance_shift WHERE id = ? LIMIT 1");
-            $rowStmt->bind_param('i', $shiftRow['id']);
-            $rowStmt->execute();
-            $updatedRow = $rowStmt->get_result()->fetch_assoc();
-            $rowStmt->close();
+            if (!$alreadyRecorded) {
+                if ($punchType === 'time_in') {
+                    if (!empty($ti)) throw new Exception("{$matchedFullName} has already clocked Time In today.");
+                    if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed today.");
+                    $upd = $conn->prepare("UPDATE attendance_shift SET time_in = ?, time_in_address = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                    $upd->bind_param('sssi', $nowStr, $kioskAddr, $matchedUserId, $shiftRow['id']);
+                    $upd->execute();
+                    $upd->close();
+                } elseif ($punchType === 'break_in') {
+                    if (empty($ti)) throw new Exception("{$matchedFullName} must Time In before starting break.");
+                    if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
+                    if (!empty($bi) && empty($bo)) throw new Exception("{$matchedFullName} is already on break.");
+                    if (!empty($bi) && !empty($bo)) throw new Exception("{$matchedFullName} already completed break today.");
+                    $upd = $conn->prepare("UPDATE attendance_shift SET break_in = ?, break_out = NULL, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                    $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                    $upd->execute();
+                    $upd->close();
+                } elseif ($punchType === 'break_out') {
+                    if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
+                    if (!empty($to)) throw new Exception("{$matchedFullName}'s shift is already completed.");
+                    if (empty($bi)) throw new Exception("{$matchedFullName} is not currently on break.");
+                    if (!empty($bo)) throw new Exception("{$matchedFullName} already ended break today.");
+                    $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                    $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                    $upd->execute();
+                    $upd->close();
+                } elseif ($punchType === 'time_out') {
+                    if (empty($ti)) throw new Exception("{$matchedFullName} must Time In first.");
+                    if (!empty($to)) throw new Exception("{$matchedFullName} has already clocked Time Out today.");
+                    if (!empty($bi) && empty($bo)) {
+                        $upd = $conn->prepare("UPDATE attendance_shift SET break_out = ?, time_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd->bind_param('sssi', $nowStr, $nowStr, $matchedUserId, $shiftRow['id']);
+                    } else {
+                        $upd = $conn->prepare("UPDATE attendance_shift SET time_out = ?, updated_at = NOW(), updated_by = ? WHERE id = ? LIMIT 1");
+                        $upd->bind_param('ssi', $nowStr, $matchedUserId, $shiftRow['id']);
+                    }
+                    $upd->execute();
+                    $upd->close();
+                }
 
-            fa_log_biometric_event($conn, $branchId, $matchedUserId, $punchType, $bestSim, $passiveScore, $qualityScore, 'accepted', 'Face match & liveness passed', $clientIp);
+                // Re-fetch updated shift row
+                $rowStmt = $conn->prepare("SELECT * FROM attendance_shift WHERE id = ? LIMIT 1");
+                $rowStmt->bind_param('i', $shiftRow['id']);
+                $rowStmt->execute();
+                $updatedRow = $rowStmt->get_result()->fetch_assoc();
+                $rowStmt->close();
+
+                fa_log_biometric_event($conn, $branchId, $matchedUserId, $punchType, $bestSim, $passiveScore, $qualityScore, 'accepted', 'Face match & liveness passed', $clientIp);
+            } else {
+                $updatedRow = $shiftRow;
+                fa_log_biometric_event($conn, $branchId, $matchedUserId, 'status_check', $bestSim, $passiveScore, $qualityScore, 'accepted', 'Attendance verified (cooldown/completed)', $clientIp);
+            }
 
             $punchLabels = [
                 'time_in'   => 'Time In',
                 'break_in'  => 'Break In',
                 'break_out' => 'Break Out',
                 'time_out'  => 'Time Out',
+                'cooldown'  => 'Already Checked In',
+                'completed' => 'Shift Completed Today',
             ];
 
             $feedData = fa_build_feed_and_stats($conn, $branchId, $today);
@@ -700,9 +729,10 @@ try {
             fa_json_out([
                 'success' => true,
                 'data'    => [
-                    'punch_type'  => $punchType,
-                    'punch_label' => $punchLabels[$punchType] ?? $punchType,
-                    'punch_time'  => $nowStr,
+                    'punch_type'       => $punchType,
+                    'punch_label'      => $punchLabels[$punchType] ?? $punchType,
+                    'already_recorded' => $alreadyRecorded,
+                    'punch_time'       => $nowStr,
                     'similarity'  => round($bestSim, 4),
                     'liveness'    => round($passiveScore, 4),
                     'quality'     => round($qualityScore, 4),
