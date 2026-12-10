@@ -25,8 +25,6 @@
     let modelsLoaded = false;
     let modelsLoadingPromise = null;
 
-    const ALLOWED_TZS = ['America/Chicago', 'Asia/Manila', 'America/New_York', 'America/Los_Angeles', 'UTC'];
-
     // Clear any previously saved client-side timezone override so server/branch timezone stays authoritative
     try { localStorage.removeItem('worksync_kiosk_tz'); } catch (_) {}
 
@@ -67,12 +65,6 @@
     let capturingNeutral = false;
 
     const el = (id) => document.getElementById(id);
-
-    function escapeHtml(s) {
-        return String(s ?? '').replace(/[&<>"']/g, m => ({
-            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
-        }[m]));
-    }
 
     function dist(a, b) {
         return Math.hypot(a.x - b.x, a.y - b.y);
@@ -215,10 +207,8 @@
     }
 
     function syncTzUi() {
-        const tzLbl   = el('tzLabel');
-        const aSelect = el('adminTzSelect');
+        const tzLbl = el('tzLabel');
         if (tzLbl) tzLbl.textContent = currentTzName;
-        if (aSelect && ALLOWED_TZS.includes(currentTzName)) aSelect.value = currentTzName;
         updateClockDisplay();
     }
 
@@ -851,21 +841,6 @@
             el('enrolledLabel').textContent = `${enr} registered`;
 
             syncTzUi();
-
-            const admForm   = el('adminLoginForm');
-            const brPanel   = el('adminBranchPanel');
-            const brSelect  = el('adminBranchSelect');
-
-            if (d.is_admin && Array.isArray(d.branches) && d.branches.length) {
-                admForm.classList.add('hidden');
-                brPanel.classList.remove('hidden');
-                brSelect.innerHTML = d.branches.map(b =>
-                    `<option value="${b.acc_no}" ${Number(b.acc_no) === Number(d.branch.acc_no) ? 'selected' : ''}>${escapeHtml(b.name)} (#${b.acc_no})</option>`
-                ).join('');
-            } else {
-                admForm.classList.remove('hidden');
-                brPanel.classList.add('hidden');
-            }
         } catch (_) {}
     }
 
@@ -878,84 +853,6 @@
 
         const retryBtn = el('retryCameraBtn');
         if (retryBtn) retryBtn.addEventListener('click', startKioskCamera);
-
-        const gearBtn  = el('supervisorTriggerBtn');
-        const supModal = el('supervisorModal');
-        const closeSup = el('closeSupModalBtn');
-        const admForm  = el('adminLoginForm');
-        const brSelect = el('adminBranchSelect');
-        const tzSelect = el('adminTzSelect');
-
-        if (gearBtn && supModal) {
-            gearBtn.addEventListener('click', () => supModal.classList.remove('hidden'));
-        }
-        if (closeSup && supModal) {
-            closeSup.addEventListener('click', () => supModal.classList.add('hidden'));
-        }
-        if (supModal) {
-            supModal.addEventListener('click', (e) => {
-                if (e.target === supModal) supModal.classList.add('hidden');
-            });
-        }
-        if (admForm) {
-            admForm.addEventListener('submit', async (e) => {
-                e.preventDefault();
-                const errEl = el('admLoginErr');
-                errEl.classList.add('hidden');
-                try {
-                    const res = await fetch(`${API_URL}?action=admin_login`, {
-                        method: 'POST',
-                        credentials: 'same-origin',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            username: el('admUser').value.trim(),
-                            password: el('admPass').value,
-                        }),
-                    });
-                    const json = await res.json();
-                    if (!json.success) throw new Error(json.error || 'Invalid credentials.');
-                    el('admPass').value = '';
-                    await loadBootstrap();
-                } catch (err) {
-                    errEl.textContent = err.message;
-                    errEl.classList.remove('hidden');
-                }
-            });
-        }
-        if (brSelect) {
-            brSelect.addEventListener('change', async () => {
-                const res = await fetch(`${API_URL}?action=select_branch`, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ branch_id: Number(brSelect.value) }),
-                });
-                const json = await res.json();
-                if (json.success) {
-                    await loadBootstrap();
-                    supModal.classList.add('hidden');
-                }
-            });
-        }
-        if (tzSelect) {
-            tzSelect.addEventListener('change', async () => {
-                const chosenTz = tzSelect.value;
-                const res = await fetch(`${API_URL}?action=select_tz`, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ tz: chosenTz }),
-                });
-                const json = await res.json();
-                if (json.success) {
-                    currentTzName = chosenTz;
-                    currentTzOffsetMin = null;
-                    syncTzUi();
-                    await loadBootstrap();
-                    supModal.classList.add('hidden');
-                }
-            });
-        }
     }
 
     (async function init() {

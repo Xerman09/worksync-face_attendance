@@ -2,8 +2,7 @@
 session_start();
 require_once __DIR__ . '/config.php';
 
-$companyName   = get_system_company_name();
-$portalBaseUrl = fa_get_portal_base_url();
+$companyName = get_system_company_name();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -89,12 +88,6 @@ $portalBaseUrl = fa_get_portal_base_url();
                 </div>
                 <div id="kioskDate" class="text-xs text-zinc-500 mt-1">—</div>
             </div>
-
-            <button type="button" id="supervisorTriggerBtn"
-                class="w-9 h-9 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-600 hover:text-zinc-900 border border-zinc-200 flex items-center justify-center transition-colors"
-                title="Terminal Settings">
-                <i class="fa-solid fa-sliders text-xs"></i>
-            </button>
         </div>
     </header>
 
@@ -221,64 +214,7 @@ $portalBaseUrl = fa_get_portal_base_url();
         WorkSync Attendance Terminal &middot; Local biometric check, no photos retained
     </footer>
 
-    <!-- Minimal Settings Modal -->
-    <div id="supervisorModal" class="fixed inset-0 z-50 hidden bg-zinc-950/50 flex items-center justify-center p-4">
-        <div class="bg-white border border-zinc-200 rounded-xl shadow-xl max-w-sm w-full overflow-hidden">
-            <div class="px-5 py-3.5 border-b border-zinc-200 flex items-center justify-between">
-                <h3 class="text-sm font-semibold text-zinc-900">Terminal Settings</h3>
-                <button type="button" id="closeSupModalBtn" class="text-zinc-400 hover:text-zinc-700 text-lg leading-none px-1">&times;</button>
-            </div>
-
-            <div class="p-5 space-y-4">
-                <form id="adminLoginForm" class="space-y-3">
-                    <p class="text-xs text-zinc-500">Sign in as Admin to change the active branch.</p>
-                    <div id="admLoginErr" class="hidden p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs"></div>
-                    <div>
-                        <label for="admUser" class="block text-[11px] font-semibold uppercase text-zinc-500 mb-1">Username or Email</label>
-                        <input type="text" id="admUser" required class="w-full rounded-lg bg-white border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
-                    </div>
-                    <div>
-                        <label for="admPass" class="block text-[11px] font-semibold uppercase text-zinc-500 mb-1">Password</label>
-                        <input type="password" id="admPass" required class="w-full rounded-lg bg-white border border-zinc-300 px-3 py-2 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
-                    </div>
-                    <button type="submit" class="w-full py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors">
-                        Sign In
-                    </button>
-                </form>
-
-                <div id="adminBranchPanel" class="hidden space-y-3">
-                    <div>
-                        <label for="adminBranchSelect" class="block text-[11px] font-semibold uppercase text-zinc-500 mb-1">Branch</label>
-                        <select id="adminBranchSelect" class="w-full rounded-lg bg-white border border-zinc-300 text-xs font-medium text-zinc-900 px-3 py-2 focus:outline-none focus:border-zinc-900"></select>
-                    </div>
-                    <div>
-                        <label for="adminTzSelect" class="block text-[11px] font-semibold uppercase text-zinc-500 mb-1">Timezone</label>
-                        <select id="adminTzSelect" class="w-full rounded-lg bg-white border border-zinc-300 text-xs font-medium text-zinc-900 px-3 py-2 focus:outline-none focus:border-zinc-900">
-                            <option value="America/Chicago">America/Chicago (Central US / Illinois)</option>
-                            <option value="Asia/Manila">Asia/Manila (Philippines)</option>
-                            <option value="America/New_York">America/New_York (Eastern US)</option>
-                            <option value="America/Los_Angeles">America/Los_Angeles (Pacific US)</option>
-                            <option value="UTC">UTC</option>
-                        </select>
-                    </div>
-                    <?php if ($portalBaseUrl !== ''): ?>
-                    <div class="pt-2 border-t border-zinc-200 flex items-center gap-2">
-                        <a href="<?= htmlspecialchars($portalBaseUrl . '/pages/users.php') ?>"
-                            class="flex-1 text-center py-2 rounded-lg text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200">
-                            User Management
-                        </a>
-                        <a href="<?= htmlspecialchars($portalBaseUrl . '/pages/attendance_report_today.php') ?>"
-                            class="flex-1 text-center py-2 rounded-lg text-xs font-semibold bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200">
-                            Today's Report
-                        </a>
-                    </div>
-                    <?php endif; ?>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <script src="assets/js/face_kiosk.js?v=20261210_v8"></script>
+    <script src="assets/js/face_kiosk.js?v=20261210_v9"></script>
 </body>
 
 </html>
