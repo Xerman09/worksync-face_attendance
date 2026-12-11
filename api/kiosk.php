@@ -1002,9 +1002,13 @@ try {
             throw new Exception('Unknown action.');
     }
 } catch (\Throwable $e) {
+    $msg = $e->getMessage();
+    if (stripos($msg, 'Unknown database') !== false && fa_get_remote_api_url() === '') {
+        $msg .= ' — TIME_API_URL is not configured in face_attendance/.env on this machine.';
+    }
     fa_json_out([
         'success' => false,
         'data'    => $lastCaptureUrl !== null ? ['capture_image_url' => $lastCaptureUrl] : null,
-        'error'   => $e->getMessage(),
+        'error'   => $msg,
     ], 200);
 }

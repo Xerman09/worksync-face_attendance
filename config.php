@@ -293,10 +293,10 @@ function fa_forward_remote_kiosk_api(string $remoteUrl, string $action, int $bra
         $ch = curl_init($targetUrl);
         $opts = [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS      => 3,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT        => 20,
+            CURLOPT_USERAGENT      => 'WorkSync-Face-Kiosk/1.0',
             CURLOPT_HTTPHEADER     => $headers,
             CURLOPT_CUSTOMREQUEST  => $isPost ? 'POST' : 'GET',
         ];

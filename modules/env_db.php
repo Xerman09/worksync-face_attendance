@@ -10,6 +10,7 @@ declare(strict_types=1);
 if (!function_exists('fa_load_env_file')) {
     function fa_load_env_file(string $path): void
     {
+        static $definedKeys = [];
         if (!is_file($path) || !is_readable($path)) {
             return;
         }
@@ -35,7 +36,8 @@ if (!function_exists('fa_load_env_file')) {
                 (str_starts_with($val, "'") && str_ends_with($val, "'"))) {
                 $val = substr($val, 1, -1);
             }
-            if (!array_key_exists($key, $_ENV) || $_ENV[$key] === '') {
+            if (!isset($definedKeys[$key]) && (!array_key_exists($key, $_ENV) || $_ENV[$key] === '')) {
+                $definedKeys[$key] = true;
                 $_ENV[$key] = $val;
                 @putenv("{$key}={$val}");
             }
@@ -54,6 +56,8 @@ if (!function_exists('load_system_env')) {
         fa_load_env_file(__DIR__ . '/../.env');
         // 2. Fallback to sibling ../time/.env when colocated with WorkSync HR Portal
         fa_load_env_file(__DIR__ . '/../../time/.env');
+        // 3. Fallback to ../time/modules/.env when portal DB config lives in modules/
+        fa_load_env_file(__DIR__ . '/../../time/modules/.env');
     }
 }
 
