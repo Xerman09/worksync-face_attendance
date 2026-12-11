@@ -70,7 +70,7 @@ function fa_ensure_tables(mysqli $conn): void
                 `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 UNIQUE KEY `uq_face_branch_user` (`branch_id`, `user_id`),
                 KEY `idx_face_branch_active` (`branch_id`, `is_active`)
-            )
+            ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         ");
         @$conn->query("
             CREATE TABLE IF NOT EXISTS `face_attendance_nonces` (
@@ -85,7 +85,7 @@ function fa_ensure_tables(mysqli $conn): void
                 `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE KEY `uq_fan_nonce` (`nonce`),
                 KEY `idx_fan_branch_time` (`branch_id`, `created_at`)
-            )
+            ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         ");
         @$conn->query("
             CREATE TABLE IF NOT EXISTS `face_attendance_logs` (
@@ -103,7 +103,7 @@ function fa_ensure_tables(mysqli $conn): void
                 `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 KEY `idx_fal_branch_date` (`branch_id`, `created_at`),
                 KEY `idx_fal_user` (`user_id`, `created_at`)
-            )
+            ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
         ");
         $chkCap = @$conn->query("SHOW COLUMNS FROM `face_attendance_logs` LIKE 'capture_image'");
         if ($chkCap && $chkCap->num_rows === 0) {

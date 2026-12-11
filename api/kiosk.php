@@ -192,9 +192,9 @@ function fa_build_feed_and_stats(mysqli $conn, int $branchId, string $today): ar
         $hasUserNameCols = ($c1 && $c1->num_rows > 0);
     } catch (\Throwable $ignored) {}
 
-    $firstExpr  = $hasUserNameCols ? "COALESCE(NULLIF(ui.first_name, ''), NULLIF(u.first_name, ''), '')" : "COALESCE(ui.first_name, '')";
-    $middleExpr = $hasUserNameCols ? "COALESCE(NULLIF(ui.middle_name, ''), NULLIF(u.middle_name, ''), '')" : "COALESCE(ui.middle_name, '')";
-    $lastExpr   = $hasUserNameCols ? "COALESCE(NULLIF(ui.last_name, ''), NULLIF(u.last_name, ''), '')" : "COALESCE(ui.last_name, '')";
+    $firstExpr  = $hasUserNameCols ? "COALESCE(NULLIF(ui.first_name COLLATE utf8mb4_general_ci, ''), NULLIF(u.first_name COLLATE utf8mb4_general_ci, ''), '')" : "COALESCE(ui.first_name COLLATE utf8mb4_general_ci, '')";
+    $middleExpr = $hasUserNameCols ? "COALESCE(NULLIF(ui.middle_name COLLATE utf8mb4_general_ci, ''), NULLIF(u.middle_name COLLATE utf8mb4_general_ci, ''), '')" : "COALESCE(ui.middle_name COLLATE utf8mb4_general_ci, '')";
+    $lastExpr   = $hasUserNameCols ? "COALESCE(NULLIF(ui.last_name COLLATE utf8mb4_general_ci, ''), NULLIF(u.last_name COLLATE utf8mb4_general_ci, ''), '')" : "COALESCE(ui.last_name COLLATE utf8mb4_general_ci, '')";
     $fullNameSql = "
         TRIM(CONCAT(
             {$firstExpr},
@@ -225,12 +225,15 @@ function fa_build_feed_and_stats(mysqli $conn, int $branchId, string $today): ar
             (
                 SELECT l.similarity_score
                 FROM face_attendance_logs l
-                WHERE l.branch_id = a.branch_id AND l.user_id = a.user_id AND l.status = 'accepted' AND DATE(l.created_at) = a.work_date
+                WHERE l.branch_id = a.branch_id
+                  AND l.user_id COLLATE utf8mb4_general_ci = a.user_id COLLATE utf8mb4_general_ci
+                  AND l.status COLLATE utf8mb4_general_ci = 'accepted'
+                  AND DATE(l.created_at) = a.work_date
                 ORDER BY l.id DESC LIMIT 1
             ) AS last_similarity
         FROM attendance_shift a
-        LEFT JOIN users u ON u.user_id = a.user_id AND u.acc_no = a.branch_id
-        LEFT JOIN user_information ui ON ui.user_id = a.user_id
+        LEFT JOIN users u ON u.user_id COLLATE utf8mb4_general_ci = a.user_id COLLATE utf8mb4_general_ci AND u.acc_no = a.branch_id
+        LEFT JOIN user_information ui ON ui.user_id COLLATE utf8mb4_general_ci = a.user_id COLLATE utf8mb4_general_ci
         LEFT JOIN departments d ON d.id = u.department_id
         WHERE a.branch_id = ? AND a.work_date = ?
         ORDER BY COALESCE(a.updated_at, a.created_at) DESC, a.id DESC
@@ -329,6 +332,7 @@ try {
     $conn = getDatabaseConnection();
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     $conn->set_charset('utf8mb4');
+    @$conn->query("SET NAMES utf8mb4 COLLATE utf8mb4_general_ci");
     fa_ensure_tables($conn);
 
     $branchInfo = fa_fetch_branch_info($conn, $branchId);
@@ -653,13 +657,13 @@ try {
             $stmtFaces = $conn->prepare("
                 SELECT b.user_id, b.embedding_cipher, b.embedding_iv, b.embedding_tag, b.key_version, b.embedding_dim,
                        u.username, u.status AS user_status, u.first_name, u.last_name,
-                       COALESCE(ui.first_name, u.first_name, '') AS disp_first,
-                       COALESCE(ui.last_name, u.last_name, '') AS disp_last,
+                       COALESCE(ui.first_name COLLATE utf8mb4_general_ci, u.first_name COLLATE utf8mb4_general_ci, '') AS disp_first,
+                       COALESCE(ui.last_name COLLATE utf8mb4_general_ci, u.last_name COLLATE utf8mb4_general_ci, '') AS disp_last,
                        COALESCE(ui.image, '') AS image,
                        COALESCE(d.dept_name, '') AS dept_name
                 FROM user_face_biometrics b
-                INNER JOIN users u ON u.user_id = b.user_id AND u.acc_no = b.branch_id
-                LEFT JOIN user_information ui ON ui.user_id = b.user_id
+                INNER JOIN users u ON u.user_id COLLATE utf8mb4_general_ci = b.user_id COLLATE utf8mb4_general_ci AND u.acc_no = b.branch_id
+                LEFT JOIN user_information ui ON ui.user_id COLLATE utf8mb4_general_ci = b.user_id COLLATE utf8mb4_general_ci
                 LEFT JOIN departments d ON d.id = u.department_id
                 WHERE b.branch_id = ? AND b.is_active = 1 AND u.status <> '0'
             ");
