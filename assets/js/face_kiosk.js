@@ -845,13 +845,21 @@
     }
 
     async function startKioskCamera() {
-        const fallbackEl = el('cameraFallbackOverlay');
-        const fallbackMsg = el('cameraFallbackMsg');
+        const fallbackEl   = el('cameraFallbackOverlay');
+        const fallbackMsg  = el('cameraFallbackMsg');
+        const fallbackHint = el('cameraFallbackHint');
+        const httpsBtn     = el('switchHttpsBtn');
         if (fallbackEl) fallbackEl.classList.add('hidden');
+        if (fallbackHint) fallbackHint.classList.add('hidden');
+        if (httpsBtn) httpsBtn.classList.add('hidden');
 
         try {
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                throw new Error('Webcam access requires HTTPS or localhost.');
+                throw new Error(
+                    window.isSecureContext === false
+                        ? 'Webcam blocked on insecure HTTP connection (Tailscale/LAN IP).'
+                        : 'Webcam access requires HTTPS or localhost.'
+                );
             }
 
             await ensureModelsLoaded();
@@ -889,6 +897,9 @@
             cameraReady = false;
             setFacePill(false, 'Camera Offline');
             if (fallbackMsg) fallbackMsg.textContent = err.message || 'Unable to start webcam.';
+            const isHttpInsecure = window.isSecureContext === false && window.location.protocol === 'http:';
+            if (fallbackHint) fallbackHint.classList.toggle('hidden', !isHttpInsecure);
+            if (httpsBtn) httpsBtn.classList.toggle('hidden', !isHttpInsecure);
             if (fallbackEl) fallbackEl.classList.remove('hidden');
         }
     }
@@ -924,6 +935,13 @@
 
         const retryBtn = el('retryCameraBtn');
         if (retryBtn) retryBtn.addEventListener('click', startKioskCamera);
+
+        const httpsBtn = el('switchHttpsBtn');
+        if (httpsBtn) {
+            httpsBtn.addEventListener('click', () => {
+                window.location.href = `https://${window.location.host}${window.location.pathname}${window.location.search}`;
+            });
+        }
     }
 
     (async function init() {

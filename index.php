@@ -191,17 +191,27 @@ $companyName = get_system_company_name();
                         <div class="w-12 h-12 rounded-xl bg-zinc-100 border border-zinc-200 text-zinc-700 flex items-center justify-center text-lg">
                             <i class="fa-solid fa-video-slash"></i>
                         </div>
-                        <div class="space-y-1 max-w-sm">
+                        <div class="space-y-1.5 max-w-sm">
                             <h2 class="text-base font-semibold text-zinc-900">Camera Unavailable</h2>
                             <p id="cameraFallbackMsg" class="text-xs text-zinc-500">
                                 Allow webcam access to scan employee faces.
                             </p>
+                            <p id="cameraFallbackHint" class="hidden text-[11px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-lg px-3 py-2 text-left leading-relaxed">
+                                Browsers block webcam access on plain <code class="mono text-zinc-800">http://</code> Tailscale/LAN IPs. Switch to <code class="mono text-zinc-800">https://</code> or expose XAMPP over Tailscale HTTPS (<code class="mono text-zinc-800">tailscale serve</code>).
+                            </p>
                         </div>
-                        <button type="button" id="retryCameraBtn"
-                            class="px-5 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors">
-                            <i class="fa-solid fa-camera"></i>
-                            <span>Enable Camera</span>
-                        </button>
+                        <div class="flex flex-wrap items-center justify-center gap-2">
+                            <button type="button" id="switchHttpsBtn"
+                                class="hidden px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors">
+                                <i class="fa-solid fa-lock"></i>
+                                <span>Open HTTPS Version</span>
+                            </button>
+                            <button type="button" id="retryCameraBtn"
+                                class="px-5 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors">
+                                <i class="fa-solid fa-camera"></i>
+                                <span>Enable Camera</span>
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -229,7 +239,7 @@ $companyName = get_system_company_name();
         WorkSync Attendance Terminal &middot; Biometric verification &amp; scan capture audit
     </footer>
 
-    <script src="assets/js/face_kiosk.js?v=20261211_v11"></script>
+    <script src="assets/js/face_kiosk.js?v=20261211_v12"></script>
 </body>
 
 </html>
