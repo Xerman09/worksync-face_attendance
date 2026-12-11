@@ -721,6 +721,29 @@ try {
             $matchedFullName = trim((string)($bestMatch['disp_first'] ?? '') . ' ' . (string)($bestMatch['disp_last'] ?? ''));
             if ($matchedFullName === '') $matchedFullName = $matchedUsername ?: ('User #' . $matchedUserId);
 
+            // Enforce per-user Face Recognition Kiosk time-in restriction
+            try {
+                $rStmt = $conn->prepare("SELECT allow_face_timein, allow_web_timein FROM users WHERE user_id COLLATE utf8mb4_general_ci = ? AND acc_no = ? LIMIT 1");
+                if ($rStmt) {
+                    $rStmt->bind_param('si', $matchedUserId, $branchId);
+                    $rStmt->execute();
+                    $rRow = $rStmt->get_result()->fetch_assoc();
+                    $rStmt->close();
+                    if ($rRow && isset($rRow['allow_face_timein']) && (int)$rRow['allow_face_timein'] === 0) {
+                        $webAllowed = !isset($rRow['allow_web_timein']) || (int)$rRow['allow_web_timein'] === 1;
+                        $msg = $webAllowed
+                            ? 'Face Recognition Kiosk time-in is restricted for your account. Please use the Web Portal to record your attendance.'
+                            : 'Attendance time-in is currently restricted for your account. Please contact your administrator.';
+                        fa_log_biometric_event($conn, $branchId, $matchedUserId, $reqPunchType, $bestSim, $passiveScore, $qualityScore, 'rejected', 'Face kiosk time-in restricted for user', $clientIp, $captureRelPath);
+                        throw new Exception($msg);
+                    }
+                }
+            } catch (Exception $restrictEx) {
+                if (stripos($restrictEx->getMessage(), 'restricted') !== false) {
+                    throw $restrictEx;
+                }
+            }
+
             // 5. Fetch or create today's attendance_shift row for the matched employee
             $rowStmt = $conn->prepare("SELECT * FROM attendance_shift WHERE branch_id = ? AND user_id = ? AND work_date = ? LIMIT 1");
             $rowStmt->bind_param('iss', $branchId, $matchedUserId, $today);
