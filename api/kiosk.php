@@ -307,16 +307,30 @@ try {
         fa_json_out(['success' => false, 'data' => null, 'error' => 'Raw image/video uploads are strictly prohibited.'], 400);
     }
 
+    $input    = fa_read_input();
+    $action   = trim((string)($_GET['action'] ?? $input['action'] ?? 'bootstrap'));
+    $clientIp = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+    $branchId = fa_resolve_active_branch_id();
+
+    // Remote API Mode: forward to `time/api/face_kiosk_api.php` instead of direct MySQL
+    $remoteApiUrl = fa_get_remote_api_url();
+    if ($remoteApiUrl !== '') {
+        $fwd = fa_forward_remote_kiosk_api(
+            $remoteApiUrl,
+            $action,
+            $branchId,
+            $input,
+            $clientIp,
+            (string)($_SERVER['REQUEST_METHOD'] ?? 'GET')
+        );
+        fa_json_out($fwd['payload'], $fwd['http_code']);
+    }
+
     $conn = getDatabaseConnection();
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     $conn->set_charset('utf8mb4');
     fa_ensure_tables($conn);
 
-    $input    = fa_read_input();
-    $action   = trim((string)($_GET['action'] ?? $input['action'] ?? 'bootstrap'));
-    $clientIp = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
-
-    $branchId   = fa_resolve_active_branch_id();
     $branchInfo = fa_fetch_branch_info($conn, $branchId);
     $tzMeta     = fa_apply_branch_timezone($conn, $branchInfo['timezone'], $branchId);
     $today      = date('Y-m-d');

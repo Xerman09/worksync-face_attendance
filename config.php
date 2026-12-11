@@ -217,3 +217,148 @@ function fa_resolve_active_branch_id(): int
     }
     return fa_get_default_branch_id();
 }
+
+function fa_get_remote_api_url(): string
+{
+    load_system_env();
+    $raw = trim((string)(
+        $_ENV['TIME_API_URL']
+        ?? (getenv('TIME_API_URL') ?: ($_ENV['FACE_KIOSK_API_URL'] ?? (getenv('FACE_KIOSK_API_URL') ?: '')))
+    ));
+    if ($raw === '') {
+        return '';
+    }
+    $raw = rtrim($raw, '/');
+    if (!preg_match('/\.php(\?.*)?$/i', $raw)) {
+        $raw .= '/api/face_kiosk_api.php';
+    }
+    return $raw;
+}
+
+function fa_get_remote_api_key(): string
+{
+    load_system_env();
+    $explicit = trim((string)($_ENV['FACE_KIOSK_API_KEY'] ?? getenv('FACE_KIOSK_API_KEY') ?: ''));
+    if ($explicit !== '') {
+        return $explicit;
+    }
+    $jwt = trim((string)($_ENV['JWT_SECRET'] ?? getenv('JWT_SECRET') ?: ''));
+    if ($jwt !== '') {
+        return hash_hmac('sha256', 'worksync-face-kiosk-api-v1', $jwt);
+    }
+    return '';
+}
+
+/**
+ * Forward a kiosk API call over HTTPS/HTTP to the main WorkSync `time/` server
+ * when direct MySQL access is unavailable across servers.
+ *
+ * @return array{http_code: int, payload: array}
+ */
+function fa_forward_remote_kiosk_api(string $remoteUrl, string $action, int $branchId, array $input, string $clientIp, string $method = 'GET'): array
+{
+    $sep = str_contains($remoteUrl, '?') ? '&' : '?';
+    $qs  = http_build_query([
+        'action'    => $action,
+        'branch_id' => $branchId,
+    ]);
+    if (!empty($_GET['tz'])) {
+        $qs .= '&tz=' . rawurlencode((string)$_GET['tz']);
+    }
+    $targetUrl = $remoteUrl . $sep . $qs;
+    $apiKey    = fa_get_remote_api_key();
+
+    $isPost = strtoupper($method) === 'POST' || in_array($action, ['challenge', 'verify_and_punch', 'capture_attempt'], true);
+    $bodyPayload = $input;
+    $bodyPayload['branch_id'] = $branchId;
+    if ($clientIp !== '') {
+        $bodyPayload['client_ip'] = $clientIp;
+    }
+    $jsonBody = json_encode($bodyPayload);
+
+    $headers = [
+        'Accept: application/json',
+        'X-Kiosk-Key: ' . $apiKey,
+        'X-Kiosk-Client-Ip: ' . $clientIp,
+    ];
+    if ($isPost) {
+        $headers[] = 'Content-Type: application/json';
+    }
+
+    $respBody = false;
+    $httpCode = 0;
+    $errMsg   = '';
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($targetUrl);
+        $opts = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_MAXREDIRS      => 3,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT        => 20,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_CUSTOMREQUEST  => $isPost ? 'POST' : 'GET',
+        ];
+        if ($isPost && $jsonBody !== false) {
+            $opts[CURLOPT_POSTFIELDS] = $jsonBody;
+        }
+        $insecureTls = trim((string)($_ENV['TIME_API_INSECURE_TLS'] ?? getenv('TIME_API_INSECURE_TLS') ?: ''));
+        if ($insecureTls === '1' || strtolower($insecureTls) === 'true') {
+            $opts[CURLOPT_SSL_VERIFYPEER] = false;
+            $opts[CURLOPT_SSL_VERIFYHOST] = 0;
+        }
+        curl_setopt_array($ch, $opts);
+        $respBody = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $errMsg   = curl_error($ch);
+        curl_close($ch);
+    } else {
+        $ctxOpts = [
+            'http' => [
+                'method'        => $isPost ? 'POST' : 'GET',
+                'header'        => implode("\r\n", $headers),
+                'timeout'       => 20,
+                'ignore_errors' => true,
+            ],
+        ];
+        if ($isPost && $jsonBody !== false) {
+            $ctxOpts['http']['content'] = $jsonBody;
+        }
+        $respBody = @file_get_contents($targetUrl, false, stream_context_create($ctxOpts));
+        if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\b/', $http_response_header[0], $m)) {
+            $httpCode = (int)$m[1];
+        }
+        if ($respBody === false) {
+            $errMsg = 'HTTP request failed.';
+        }
+    }
+
+    if (!is_string($respBody) || trim($respBody) === '') {
+        return [
+            'http_code' => 502,
+            'payload'   => [
+                'success' => false,
+                'data'    => null,
+                'error'   => 'Could not reach WorkSync Time API (' . ($errMsg ?: 'empty response') . ').',
+            ],
+        ];
+    }
+
+    $decoded = json_decode($respBody, true);
+    if (!is_array($decoded)) {
+        return [
+            'http_code' => 502,
+            'payload'   => [
+                'success' => false,
+                'data'    => null,
+                'error'   => 'Invalid JSON response from WorkSync Time API (HTTP ' . $httpCode . ').',
+            ],
+        ];
+    }
+
+    return [
+        'http_code' => ($httpCode >= 400 && $httpCode < 600) ? $httpCode : 200,
+        'payload'   => $decoded,
+    ];
+}
