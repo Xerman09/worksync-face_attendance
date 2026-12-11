@@ -88,6 +88,68 @@ function fa_resolve_next_punch(array $row): ?string
     return 'time_out';
 }
 
+function fa_save_kiosk_capture(?string $dataUrl, int $branchId, string $workDate): ?string
+{
+    $raw = trim((string)$dataUrl);
+    if ($raw === '' || !preg_match('#^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$#i', $raw, $m)) {
+        return null;
+    }
+
+    $bin = base64_decode($m[2], true);
+    if (!is_string($bin) || $bin === '' || strlen($bin) > 650 * 1024) {
+        return null;
+    }
+
+    $ext = strtolower($m[1]) === 'png' ? 'png' : (strtolower($m[1]) === 'webp' ? 'webp' : 'jpg');
+    if (function_exists('getimagesizefromstring')) {
+        $info = @getimagesizefromstring($bin);
+        if (!is_array($info) || empty($info[0]) || empty($info[1])) {
+            return null;
+        }
+    }
+
+    $safeDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $workDate) ? $workDate : date('Y-m-d');
+    $baseDir  = __DIR__ . '/../uploads/captures';
+    if (!is_dir($baseDir)) {
+        @mkdir($baseDir, 0755, true);
+    }
+    $htaccessPath = $baseDir . '/.htaccess';
+    if (is_dir($baseDir) && !is_file($htaccessPath)) {
+        @file_put_contents($htaccessPath, "<FilesMatch \"\\.(php|phtml|php3|php4|php5|php7|phar|cgi|pl)$\">\n    Require all denied\n</FilesMatch>\nOptions -Indexes\n");
+    }
+
+    $relDir   = 'uploads/captures/' . $safeDate;
+    $absDir   = __DIR__ . '/../' . $relDir;
+    if (!is_dir($absDir) && !@mkdir($absDir, 0755, true) && !is_dir($absDir)) {
+        return null;
+    }
+
+    try {
+        $rand = bin2hex(random_bytes(5));
+    } catch (\Throwable $e) {
+        $rand = substr(md5((string)mt_rand() . microtime()), 0, 10);
+    }
+    $filename = sprintf('b%d_%s_%s.%s', $branchId, date('His'), $rand, $ext);
+    $absPath  = $absDir . '/' . $filename;
+
+    if ($ext === 'jpg' && function_exists('imagecreatefromstring') && function_exists('imagejpeg')) {
+        $im = @imagecreatefromstring($bin);
+        if ($im) {
+            $ok = @imagejpeg($im, $absPath, 82);
+            imagedestroy($im);
+            if ($ok) {
+                return $relDir . '/' . $filename;
+            }
+        }
+    }
+
+    if (@file_put_contents($absPath, $bin) !== false) {
+        return $relDir . '/' . $filename;
+    }
+
+    return null;
+}
+
 function fa_log_biometric_event(
     mysqli $conn,
     int $branchId,
@@ -98,21 +160,23 @@ function fa_log_biometric_event(
     float $quality,
     string $status,
     string $reason,
-    string $ip
+    string $ip,
+    ?string $captureImage = null
 ): void {
     try {
         $stmt = $conn->prepare("
             INSERT INTO face_attendance_logs
-                (branch_id, user_id, punch_type, similarity_score, liveness_score, quality_score, status, reason, ip_address, created_at)
+                (branch_id, user_id, punch_type, similarity_score, liveness_score, quality_score, status, reason, ip_address, capture_image, created_at)
             VALUES
-                (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
         ");
         if ($stmt) {
             $s = max(0.0, min(1.0, round($sim, 4)));
             $l = max(0.0, min(1.0, round($liveness, 4)));
             $q = max(0.0, min(1.0, round($quality, 4)));
             $rShort = mb_substr($reason, 0, 255);
-            $stmt->bind_param('issdddsss', $branchId, $userId, $punchType, $s, $l, $q, $status, $rShort, $ip);
+            $capShort = $captureImage !== null ? mb_substr($captureImage, 0, 255) : null;
+            $stmt->bind_param('issdddssss', $branchId, $userId, $punchType, $s, $l, $q, $status, $rShort, $ip, $capShort);
             $stmt->execute();
             $stmt->close();
         }
@@ -232,6 +296,8 @@ function fa_build_feed_and_stats(mysqli $conn, int $branchId, string $today): ar
         'feed' => $feed,
     ];
 }
+
+$lastCaptureUrl = null;
 
 try {
     fa_enforce_mac_access(true);
@@ -494,7 +560,12 @@ try {
             if (!$cRow) {
                 throw new Exception('Scan session not found. Please start scan again.');
             }
+
+            $captureRelPath = fa_save_kiosk_capture(is_string($input['snapshot'] ?? null) ? $input['snapshot'] : null, $branchId, $today);
+            $lastCaptureUrl = $captureRelPath;
+
             if ((string)$cRow['status'] !== 'issued') {
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, 0.0, 0.0, 'rejected', 'Replay token rejected', $clientIp, $captureRelPath);
                 throw new Exception('Scan token already used or expired (replay blocked).');
             }
             if ((int)$cRow['is_expired'] === 1) {
@@ -502,6 +573,7 @@ try {
                 $exp->bind_param('i', $cRow['id']);
                 $exp->execute();
                 $exp->close();
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, 0.0, 0.0, 'rejected', 'Scan session timed out', $clientIp, $captureRelPath);
                 throw new Exception('Scan session timed out (60s). Please tap Start Scan again.');
             }
 
@@ -524,7 +596,7 @@ try {
                 }
             }
             if (!is_array($expectedCodes) || $completedCodes !== $expectedCodes) {
-                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, 0.0, 0.0, 'rejected', 'Active liveness incomplete', $clientIp);
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, 0.0, 0.0, 'rejected', 'Active liveness incomplete', $clientIp, $captureRelPath);
                 throw new Exception('Liveness check not completed. Please perform the on-screen prompt.');
             }
 
@@ -541,18 +613,19 @@ try {
             $camFps    = (float)($streamMeta['frame_rate'] ?? 0);
 
             if (fa_is_virtual_camera_label($camLabel)) {
-                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Virtual camera blocked: ' . $camLabel, $clientIp);
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Virtual camera blocked: ' . $camLabel, $clientIp, $captureRelPath);
                 throw new Exception('Virtual camera blocked ("' . $camLabel . '"). Use a real physical webcam.');
             }
             if ($camWidth < 320 || $camHeight < 240 || ($camFps > 0 && $camFps < 8)) {
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Camera resolution/FPS too low', $clientIp, $captureRelPath);
                 throw new Exception('Camera resolution or frame rate is too low for biometric verification.');
             }
             if ($durationMs < 500 || $frameCount < 8 || $uniqueFrameRatio < 0.70) {
-                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Static/insufficient frames', $clientIp);
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Static/insufficient frames', $clientIp, $captureRelPath);
                 throw new Exception('Live stream check failed (insufficient or static video frames).');
             }
             if ($passiveScore < 0.50 || $qualityScore < 0.50 || $selfConsistency < 0.85) {
-                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Passive spoof or poor quality', $clientIp);
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, 0.0, $passiveScore, $qualityScore, 'rejected', 'Passive spoof or poor quality', $clientIp, $captureRelPath);
                 throw new Exception('Anti-spoofing or lighting quality check failed. Ensure good lighting and hold steady.');
             }
 
@@ -615,13 +688,13 @@ try {
             $verifyThreshold = fa_get_verify_threshold();
             if (!$bestMatch || $bestSim < $verifyThreshold) {
                 $bestPct = $bestSim > 0 ? number_format($bestSim * 100, 1) . '%' : '0%';
-                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, max(0.0, $bestSim), $passiveScore, $qualityScore, 'rejected', 'Unrecognized face (best=' . $bestPct . ')', $clientIp);
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, max(0.0, $bestSim), $passiveScore, $qualityScore, 'rejected', 'Unrecognized face (best=' . $bestPct . ')', $clientIp, $captureRelPath);
                 throw new Exception("Face not recognized (best match {$bestPct}, required " . number_format($verifyThreshold * 100, 0) . "%). Make sure your Face ID is registered in User Management.");
             }
 
             // Guard against ultra-close ambiguous top-2 collision
             if ($secondSim >= $verifyThreshold && ($bestSim - $secondSim) < 0.025) {
-                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, $bestSim, $passiveScore, $qualityScore, 'rejected', 'Ambiguous 1:N match margin too tight', $clientIp);
+                fa_log_biometric_event($conn, $branchId, null, $reqPunchType, $bestSim, $passiveScore, $qualityScore, 'rejected', 'Ambiguous 1:N match margin too tight', $clientIp, $captureRelPath);
                 throw new Exception('Ambiguous match between multiple profiles. Please step into even lighting and try again.');
             }
 
@@ -811,10 +884,10 @@ try {
                 $updatedRow = $rowStmt->get_result()->fetch_assoc();
                 $rowStmt->close();
 
-                fa_log_biometric_event($conn, $branchId, $matchedUserId, $punchType, $bestSim, $passiveScore, $qualityScore, 'accepted', 'Face match & liveness passed', $clientIp);
+                fa_log_biometric_event($conn, $branchId, $matchedUserId, $punchType, $bestSim, $passiveScore, $qualityScore, 'accepted', 'Face match & liveness passed', $clientIp, $captureRelPath);
             } else {
                 $updatedRow = $shiftRow;
-                fa_log_biometric_event($conn, $branchId, $matchedUserId, 'status_check', $bestSim, $passiveScore, $qualityScore, 'accepted', 'Attendance verified (cooldown/completed)', $clientIp);
+                fa_log_biometric_event($conn, $branchId, $matchedUserId, 'status_check', $bestSim, $passiveScore, $qualityScore, 'accepted', 'Attendance verified (cooldown/completed)', $clientIp, $captureRelPath);
             }
 
             $punchLabels = [
@@ -843,6 +916,7 @@ try {
                     'cooldown_remaining_sec' => $cooldownRemainingSec,
                     'limit_reached'          => $limitReached,
                     'limit_message'          => $limitMessage,
+                    'capture_image_url'      => $captureRelPath,
                     'punch_time'       => $nowStr,
                     'similarity'  => round($bestSim, 4),
                     'liveness'    => round($passiveScore, 4),
@@ -869,13 +943,50 @@ try {
             ]);
         }
 
+        // ---------- Audit Snapshot on Failed / Expired Scan Attempt ----------
+        case 'capture_attempt': {
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                throw new Exception('POST method required.');
+            }
+            $nonce  = trim((string)($input['nonce'] ?? ''));
+            $reason = mb_substr(trim((string)($input['reason'] ?? 'Incomplete scan attempt')), 0, 200);
+            if (!preg_match('/^[a-f0-9]{64}$/', $nonce)) {
+                throw new Exception('Invalid scan token.');
+            }
+
+            $cStmt = $conn->prepare("SELECT id, status FROM face_attendance_nonces WHERE nonce = ? AND branch_id = ? LIMIT 1");
+            $cStmt->bind_param('si', $nonce, $branchId);
+            $cStmt->execute();
+            $cRow = $cStmt->get_result()->fetch_assoc();
+            $cStmt->close();
+            if (!$cRow || (string)$cRow['status'] !== 'issued') {
+                fa_json_out(['success' => true, 'data' => ['capture_image_url' => null], 'error' => null]);
+            }
+
+            // Mark nonce expired so it cannot be replayed
+            $exp = $conn->prepare("UPDATE face_attendance_nonces SET status = 'expired' WHERE id = ? AND status = 'issued' LIMIT 1");
+            $exp->bind_param('i', $cRow['id']);
+            $exp->execute();
+            $exp->close();
+
+            $captureRelPath = fa_save_kiosk_capture(is_string($input['snapshot'] ?? null) ? $input['snapshot'] : null, $branchId, $today);
+            $lastCaptureUrl = $captureRelPath;
+            fa_log_biometric_event($conn, $branchId, null, 'failed_attempt', 0.0, 0.0, 0.0, 'rejected', $reason, $clientIp, $captureRelPath);
+
+            fa_json_out([
+                'success' => true,
+                'data'    => ['capture_image_url' => $captureRelPath],
+                'error'   => null,
+            ]);
+        }
+
         default:
             throw new Exception('Unknown action.');
     }
 } catch (\Throwable $e) {
     fa_json_out([
         'success' => false,
-        'data'    => null,
+        'data'    => $lastCaptureUrl !== null ? ['capture_image_url' => $lastCaptureUrl] : null,
         'error'   => $e->getMessage(),
     ], 200);
 }

@@ -226,10 +226,10 @@ $companyName = get_system_company_name();
 
     <!-- Quiet Footer -->
     <footer class="w-full py-3 px-5 text-center text-[11px] text-zinc-400">
-        WorkSync Attendance Terminal &middot; Local biometric check, no photos retained
+        WorkSync Attendance Terminal &middot; Biometric verification &amp; scan capture audit
     </footer>
 
-    <script src="assets/js/face_kiosk.js?v=20261210_v10"></script>
+    <script src="assets/js/face_kiosk.js?v=20261211_v11"></script>
 </body>
 
 </html>

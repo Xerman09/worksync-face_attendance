@@ -441,7 +441,7 @@
             badge.className    = 'text-[11px] font-bold uppercase tracking-wider text-emerald-700';
             badge.textContent  = opts.badgeText || 'Verified';
         } else {
-            avatar.src = 'assets/img/default-avatar.svg';
+            avatar.src = opts.captureUrl || 'assets/img/default-avatar.svg';
             avatar.className = 'w-16 h-16 rounded-xl object-cover border border-rose-200 bg-rose-50';
             iconWrap.className = 'absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center border-2 border-white';
             iconEl.className   = 'fa-solid fa-xmark text-[10px]';
@@ -508,11 +508,45 @@
         }
     }
 
+    function captureSnapshotDataUrl(video) {
+        try {
+            const vw = video ? (video.videoWidth || 640) : 0;
+            const vh = video ? (video.videoHeight || 480) : 0;
+            if (!vw || !vh) return null;
+            const targetW = Math.min(480, vw);
+            const targetH = Math.max(120, Math.round(vh * (targetW / vw)));
+            const capCanvas = document.createElement('canvas');
+            capCanvas.width = targetW;
+            capCanvas.height = targetH;
+            const capCtx = capCanvas.getContext('2d');
+            if (!capCtx) return null;
+            capCtx.drawImage(video, 0, 0, targetW, targetH);
+            return capCanvas.toDataURL('image/jpeg', 0.80);
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async function captureExpiredAttemptSnapshot(video, nonce, reason) {
+        const snapshot = captureSnapshotDataUrl(video);
+        if (!nonce || !snapshot) return;
+        try {
+            await fetch(apiUrl('capture_attempt'), {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nonce, snapshot, reason }),
+            });
+        } catch (_) {}
+    }
+
     async function submitCapturedFace(video) {
         if (submitting || !activeSession) return;
         submitting = true;
 
+        let snapshotDataUrl = null;
         try {
+            snapshotDataUrl = captureSnapshotDataUrl(video);
             let minSim = 1.0;
             for (let i = 0; i < capturedDescriptors.length; i++) {
                 for (let j = i + 1; j < capturedDescriptors.length; j++) {
@@ -546,6 +580,7 @@
                     nonce: activeSession.nonce,
                     punch_type: selectedPunchType,
                     embedding: finalEmbedding,
+                    snapshot: snapshotDataUrl,
                     stream_meta: streamMeta,
                     liveness: {
                         completed_challenges: activeSession.completed,
@@ -560,8 +595,11 @@
             });
 
             const json = await res.json();
+            const serverCapUrl = json && json.data ? json.data.capture_image_url : null;
             if (!json.success) {
-                throw new Error(json.error || 'Face verification failed.');
+                const err = new Error(json.error || 'Face verification failed.');
+                err.captureUrl = serverCapUrl || snapshotDataUrl;
+                throw err;
             }
 
             const d = json.data;
@@ -569,10 +607,13 @@
             const rec = d.record || {};
             const simPct = ((Number(d.similarity) || 0) * 100).toFixed(1) + '%';
             const isMultiple = !!(d.multiple_scanned || d.already_recorded);
+            const avatarOrCapture = (emp.avatar_url && !emp.avatar_url.includes('default-avatar.svg'))
+                ? emp.avatar_url
+                : (serverCapUrl || snapshotDataUrl || emp.avatar_url);
 
             playChime(isMultiple || d.limit_reached ? 'warn' : true);
             showKioskOverlayResult(true, {
-                avatarUrl: emp.avatar_url,
+                avatarUrl: avatarOrCapture,
                 badgeText: d.punch_label || 'Checked',
                 limitReached: !!d.limit_reached,
                 multipleScanned: isMultiple,
@@ -589,6 +630,7 @@
         } catch (err) {
             playChime(false);
             showKioskOverlayResult(false, {
+                captureUrl: err.captureUrl || snapshotDataUrl,
                 title: 'Verification Failed',
                 subtitle: err.message || 'Please look straight at the camera in even light.',
                 timeInText: '—',
@@ -677,6 +719,9 @@
             if (!activeSession || performance.now() >= activeSession.expiresAtMs) {
                 setFacePill(true, 'Face Detected');
                 if (!requestingSession) {
+                    if (activeSession && performance.now() >= activeSession.expiresAtMs && frameCount > 0) {
+                        captureExpiredAttemptSnapshot(video, activeSession.nonce, 'Scan timed out before completion');
+                    }
                     resetScanTelemetry();
                     allocateChallengeSession();
                 }

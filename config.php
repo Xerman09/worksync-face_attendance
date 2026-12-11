@@ -99,11 +99,16 @@ function fa_ensure_tables(mysqli $conn): void
                 `status` VARCHAR(20) NOT NULL DEFAULT 'accepted',
                 `reason` VARCHAR(255) NULL,
                 `ip_address` VARCHAR(45) NULL,
+                `capture_image` VARCHAR(255) NULL DEFAULT NULL,
                 `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 KEY `idx_fal_branch_date` (`branch_id`, `created_at`),
                 KEY `idx_fal_user` (`user_id`, `created_at`)
             )
         ");
+        $chkCap = @$conn->query("SHOW COLUMNS FROM `face_attendance_logs` LIKE 'capture_image'");
+        if ($chkCap && $chkCap->num_rows === 0) {
+            @$conn->query("ALTER TABLE `face_attendance_logs` ADD COLUMN `capture_image` VARCHAR(255) NULL DEFAULT NULL AFTER `ip_address`");
+        }
         $chkCol = @$conn->query("SHOW COLUMNS FROM `attendance_shift` LIKE 'attendance_source'");
         if ($chkCol && $chkCol->num_rows === 0) {
             @$conn->query("ALTER TABLE `attendance_shift` ADD COLUMN `attendance_source` VARCHAR(32) NULL DEFAULT NULL AFTER `time_in_address`");
